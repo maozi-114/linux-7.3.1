@@ -678,9 +678,16 @@ static int sprd_adi_probe(struct platform_device *pdev)
 		return dev_err_probe(&pdev->dev, ret, "failed to register SPI controller\n");
 
 	if (sadi->data->restart) {
-		ret = devm_register_restart_handler(&pdev->dev,
+		if (sadi->data->restart == sprd_adi_restart_sharkl5) {
+			/* Use the shipping BSP reset path before PSCI (129). */
+			ret = devm_register_sys_off_handler(&pdev->dev,
+					SYS_OFF_MODE_RESTART, SYS_OFF_PRIO_HIGH,
+					sadi->data->restart, sadi);
+		} else {
+			ret = devm_register_restart_handler(&pdev->dev,
 						    sadi->data->restart,
 						    sadi);
+		}
 		if (ret)
 			return dev_err_probe(&pdev->dev, ret, "can not register restart handler\n");
 	}
