@@ -6,7 +6,7 @@
 
 诊断 DT 的 /reserved-memory/pstore@9efc0000 新增 max-reason=<4>。实读 include/linux/kmsg_dump.h：UNDEF=0、PANIC=1、OOPS=2、EMERG=3、SHUTDOWN=4。kernel/reboot.c 的 emergency_restart 已调用 EMERG，kernel_restart/halt/power_off 已调用 SHUTDOWN，无需再次 hook。fs/pstore/ram.c 从 DT 读取 max-reason，platform.c 将其传给 kmsg dumper，printk.c 按 reason > max_reason 过滤，因此显式 4 可接受真实软件关闭和紧急重启，不依赖 always_kmsg_dump，不伪装 Panic，不添加定时 snapshot。
 
-真实 loader 合成 diag 及三个 CONFIG_CMDLINE 片段去掉 initcall_debug，保留 earlycon、console、loglevel=8、ignore_loglevel 和必要 probe 诊断。panic=0 与 CONFIG_PANIC_TIMEOUT=0 取消原 panic=5 自动重启；不添加任何自动 panic 或 reboot。看门狗现有行为不变，这不保证故障下设备永不复位。loader 原有 bootargs 仍原样继承；若外部 loader 自行传入 initcall_debug，仍可能启用，本文不宣称过滤任意外来参数。
+真实 loader 合成 diag 及三个 CONFIG_CMDLINE 片段去掉 initcall_debug，保留 earlycon、console、loglevel=8、ignore_loglevel 和必要 probe 诊断。保留用户已授权的 panic=5 与 CONFIG_PANIC_TIMEOUT=5：真实 panic 后按原策略延迟 5 秒重启；本次不主动触发 panic 或 reboot。看门狗现有行为不变，这不保证故障下设备永不复位。loader 原有 bootargs 仍原样继承；若外部 loader 自行传入 initcall_debug，仍可能启用，本文不宣称过滤任意外来参数。
 
 关闭 CONFIG_ARM64_RECOVERY_EARLY_TRACE：原实现直接写 pmsg 原始 RAM，不能与标准 pstore 共存。本次不新增原始 RAM 写入。增加可配置 CONFIG_LOCALVERSION="-logpersist-v1"，关闭 LOCALVERSION_AUTO，以 Linux version 横幅识别版本；现有 start_kernel 的 linux_banner、现有 Run /init as init process 是正常阶段记录。loader header 仅增加一条 pr_notice：logpersist-v1: stage=loader-fdt-ready; standard ramoops, no raw trace。该条在 console 初始化前进入 printk buffer，后续 CON_PRINTBUFFER 可回放；不保证死于 ramoops 注册前时仍可跨复位保存。完整源码 SHA 仍由产物 source-commit.txt 绑定，版本标记不冒充 SHA 或 boot_id。
 
@@ -32,4 +32,8 @@ v2 使用 property service 的 boot_id claim 与独占 mkdir 防每启动重复�
 
 ## 验证与产物要求
 
-verify-recovery 保留所有原 DTB 持久段、ADMA、SELinux、驱动检查；新增 max-reason 与原布局检查、LOCALVERSION、panic=0、无 initcall_debug 配置、无 early trace 符号与 magic，以及正常 console marker 存在的检查。构建后需核验 source-commit、SHA256SUMS、Image-validation.json、实际 config 和 DTB；构建成功不表示实机启动成功或已捕获 software shutdown。提交/run/artifact 的最终取证写在本地构建结果附录，避免为记录自身 SHA 再提交与再次构建。
+verify-recovery 保留所有原 DTB 持久段、ADMA、SELinux、驱动检查；新增 max-reason 与原布局检查、LOCALVERSION、panic=5、无 initcall_debug 配置、无 early trace 符号与 magic，以及正常 console marker 存在的检查。构建后需核验 source-commit、SHA256SUMS、Image-validation.json、实际 config 和 DTB；构建成功不表示实机启动成功或已捕获 software shutdown。提交/run/artifact 的最终取证写在本地构建结果附录，避免为记录自身 SHA 再提交与再次构建。
+
+## panic5 参数恢复
+
+修正此前超出日志保存范围的 panic0 改动：仅恢复 loader diag、三个 CONFIG_CMDLINE、两处 CONFIG_PANIC_TIMEOUT 与 verify 为原有 panic5。真实 panic 后延迟 5 秒重启策略保持用户原设定；没有主动触发 panic、重启、刷入或修改 vendor。max-reason=4、去除合成 initcall_debug、关闭 raw trace、版本标记及归档结果保持。此次构建在修正后的源码提交上单次 dispatch recovery。

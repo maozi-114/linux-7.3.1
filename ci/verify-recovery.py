@@ -32,13 +32,13 @@ assert c['CONFIG_LSM'] == '"selinux"'
 assert c.get('CONFIG_SECURITY_SELINUX_BOOTPARAM', 'n') == 'n'
 assert {'enforcing=0', 'androidboot.selinux=permissive'} <= set(c['CONFIG_CMDLINE'].strip('"').split())
 assert c['CONFIG_WATCHDOG_OPEN_TIMEOUT'] == '0'
-assert c['CONFIG_PANIC_TIMEOUT'] == '0'
+assert c['CONFIG_PANIC_TIMEOUT'] == '5'
 assert c['CONFIG_LOCALVERSION'] == '"-logpersist-v1"'
 assert 'initcall_debug' not in c['CONFIG_CMDLINE'].strip('"').split()
-assert 'panic=0' in c['CONFIG_CMDLINE'].strip('"').split()
+assert 'panic=5' in c['CONFIG_CMDLINE'].strip('"').split()
 assert c['CONFIG_ARM64_VA_BITS'] == '48'
 assert c['CONFIG_INITRAMFS_SOURCE'] == '""'
-print(f'PASS: {len(required)} required builtins; XZ; VA48; panic0; repository DTB')
+print(f'PASS: {len(required)} required builtins; XZ; VA48; panic5; repository DTB')
 if len(sys.argv) < 3:
     sys.exit(0)
 a = Path(sys.argv[2])

@@ -92,7 +92,7 @@ static void __init recovery_prepare_fdt(phys_addr_t loader_fdt)
 			panic("recovery-dtb: cannot copy initrd bounds");
 	/* Keep recovery mode flags, then append explicit diagnostic policy. */
 	{
-		const char diag[] = " earlycon=sprd_serial,0x70100000,115200n8 console=ttyS1,115200n8 keep_bootcon clk_ignore_unused loglevel=8 ignore_loglevel panic=0 enforcing=0 androidboot.selinux=permissive";
+		const char diag[] = " earlycon=sprd_serial,0x70100000,115200n8 console=ttyS1,115200n8 keep_bootcon clk_ignore_unused loglevel=8 ignore_loglevel panic=5 enforcing=0 androidboot.selinux=permissive";
 		size_t used = args_len ? args_len - 1 : 0;
 
 		if (used + sizeof(diag) > sizeof(args))
