@@ -14,4 +14,12 @@ Artifacts in `dsh-out` contain raw `Image`, `uws6152-recovery.dtb` for recovery,
 
 This is a diagnostic kernel port, not a verified bootable recovery. Clock CPU secure-provider/DVFS support remains excluded. Initial DT warnings have not been resolved by schema validation. PMIC restart and initrd handoff still require device testing. No storage/UI/USB/touch functionality is promised. No final recovery packaging, original recovery backup, ramdisk, object files or credentials are committed. No flashing, reboot, misc/DTB/U-Boot partition writes or verification-protection changes are performed.
 
+## Recovery validation fix after run 52498455837
+
+Run https://github.com/maozi-114/linux-7.3.1/actions/runs/52498455837 at commit `9bbeeed43ecbe101afb560810babf4ac2211176b` compiled and linked successfully, including `OBJCOPY arch/arm64/boot/Image`. The post-build validator failed at `ci/verify-recovery.py:52` with `AssertionError: fdt_setprop`; this was an acceptance-check failure, not a compiler or linker error.
+
+In this source version, `scripts/dtc/libfdt/libfdt.h` declares `fdt_setprop()` as a static inline wrapper calling `fdt_setprop_namelen()`. The uploaded artifact's `vmlinux.nm` contains `fdt_setprop_namelen`, `fdt_open_into`, and `fdt_pack`, as expected. The validator now requires those out-of-line implementations instead of requiring a symbol for the inline wrapper. All configuration, ARM64 header, embedded DTB, alignment and image-size checks remain enforced; loader code, build profiles and ccache are unchanged.
+
+The corrected validator passed against the original failed run's downloaded artifact: raw Image 8464392 bytes, image_size 9699328 bytes, DTB 4962 bytes at Image offset 4161536, reserved DTB end offset 4174690, and all 53 required built-ins. This verifies the acceptance fix only; device boot remains untested. No local kernel compilation was performed for this repair.
+
 The local parent directory's REMOTE-BUILD.md records the exact submitted commit, run URL and observed status after dispatch.

@@ -48,7 +48,9 @@ assert start % 8 == 0 and b[start:start + len(dtb)] == dtb
 assert start + len(dtb) <= end <= len(b) <= image_size
 assert nm['__recovery_dtb_end'] <= nm['_edata']
 assert image_size == nm['_end'] - base
-for key in ['fdt_open_into', 'fdt_setprop', 'fdt_pack']:
+# libfdt.h implements fdt_setprop() as a static inline wrapper around
+# fdt_setprop_namelen(); only the out-of-line implementation must be linked.
+for key in ['fdt_open_into', 'fdt_setprop_namelen', 'fdt_pack']:
     assert key in nm, key
 report = dict(raw_Image_bytes=len(b), image_size=image_size, text_offset=offset,
               flags=flags, dtb_start_offset=start, dtb_end_offset=end,
