@@ -4,6 +4,7 @@ from pathlib import Path
 import json
 import struct
 import sys
+import subprocess
 
 config = Path(sys.argv[1])
 c = dict(line.split('=', 1) for line in config.read_text().splitlines()
@@ -16,12 +17,14 @@ LZ4_DECOMPRESS RD_XZ DECOMPRESS_XZ XZ_DEC PSTORE PSTORE_RAM PSTORE_CONSOLE
 PSTORE_PMSG TTY SERIAL_SPRD SERIAL_SPRD_CONSOLE SERIAL_EARLYCON PRINTK
 COMPAT BINFMT_ELF BINFMT_SCRIPT PROC_FS SYSFS SHMEM TMPFS DEVTMPFS NET UNIX
 FUTEX EPOLL CC_OPTIMIZE_FOR_SIZE CMDLINE_FROM_BOOTLOADER SPI SPI_SPRD_ADI
-HWSPINLOCK HWSPINLOCK_SPRD MISC_FILESYSTEMS'''.split()
+HWSPINLOCK HWSPINLOCK_SPRD MISC_FILESYSTEMS WATCHDOG WATCHDOG_CORE
+SPRD_WATCHDOG WATCHDOG_HANDLE_BOOT_ENABLED WATCHDOG_SYSFS'''.split()
 missing = [(k, c.get('CONFIG_' + k)) for k in required if c.get('CONFIG_' + k) != 'y']
 assert not missing, missing
 for key in 'BLOCK MMC SCSI DRM FB USB_SUPPORT MODULES EFI ACPI RANDOMIZE_BASE'.split():
     assert c.get('CONFIG_' + key, 'n') == 'n', key
 assert c['CONFIG_ARM64_RECOVERY_DTB_PATH'] == '"board/uws6152-recovery.dtb"'
+assert c['CONFIG_WATCHDOG_OPEN_TIMEOUT'] == '0'
 assert c['CONFIG_PANIC_TIMEOUT'] == '5'
 assert c['CONFIG_ARM64_VA_BITS'] == '48'
 assert c['CONFIG_INITRAMFS_SOURCE'] == '""'
@@ -31,7 +34,23 @@ if len(sys.argv) < 3:
 a = Path(sys.argv[2])
 b = (a / 'Image').read_bytes()
 dtb = (a / 'uws6152-recovery.dtb').read_bytes()
-assert b[56:60] == b'ARMd', 'ARM64 Image magic'
+# Validate the actual compiled DTB, including the real gate provider.
+def dtget(path, prop, kind='x'):
+    return subprocess.check_output(['fdtget', '-t', kind,
+        str(a / 'uws6152-recovery.dtb'), path, prop], text=True).strip()
+w = '/soc/watchdog@322f0000'
+assert dtget(w, 'compatible', 's') == 'sprd,sharkl5-wdt'
+assert dtget(w, 'reg') == '0 322f0000 0 10000'
+assert dtget(w, 'interrupts') == '0 4f 4'
+assert dtget(w, 'timeout-sec') == 'c'
+assert dtget(w, 'status', 's') == 'okay'
+assert dtget(w, 'clock-names', 's') == 'enable rtc_enable'
+clocks = dtget(w, 'clocks').split()
+assert len(clocks) == 4 and clocks[1::2] == ['37', '41']
+gate = '/soc/aonapb-gate'
+assert dtget(gate, 'compatible', 's') == 'sprd,sharkl5-aon-gate'
+assert clocks[0] == clocks[2] == dtget(gate, 'phandle')
+assert b[56:60] == b'ARMd', "ARM64 Image magic"
 offset, image_size, flags = struct.unpack_from('<QQQ', b, 8)
 nm = {}
 for line in (a / 'vmlinux.nm').read_text().splitlines():

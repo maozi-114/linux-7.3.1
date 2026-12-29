@@ -1,0 +1,22 @@
+/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
+/*
+ * Include after the root node AND uws6152-pmic-restart.dtsi.
+ * pmic_aon_gate must remain the real SharkL5 gate provider.
+ * Clock IDs 55/65: CLK_APCPU_WDG_EB/CLK_AC_WDG_RTC_EB.
+ * IRQ cells: GIC_SPI=0, IRQ_TYPE_LEVEL_HIGH=4.
+ * Numeric cells keep the existing direct-dtc CI workflow.
+ * Values below match the shipping live FDT; no fallback compatible.
+ */
+
+&{/soc} {
+	ap_watchdog: watchdog@322f0000 {
+		compatible = "sprd,sharkl5-wdt";
+		reg = <0 0x322f0000 0 0x10000>;
+		interrupts = <0 79 4>;
+		clocks = <&pmic_aon_gate 55>,
+			 <&pmic_aon_gate 65>;
+		clock-names = "enable", "rtc_enable";
+		timeout-sec = <12>;
+		status = "okay";
+	};
+};

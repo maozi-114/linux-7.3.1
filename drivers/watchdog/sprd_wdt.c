@@ -11,6 +11,7 @@
 #include <linux/err.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
+#include <linux/iopoll.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -62,6 +63,7 @@ struct sprd_wdt {
 	struct clk *enable;
 	struct clk *rtc_enable;
 	int irq;
+	bool sharkl5;
 };
 
 static inline struct sprd_wdt *to_sprd_wdt(struct watchdog_device *wdd)
@@ -138,6 +140,10 @@ static int sprd_wdt_load_value(struct sprd_wdt *wdt, u32 timeout,
 		       wdt->base + SPRD_WDT_IRQ_LOAD_LOW);
 	sprd_wdt_lock(wdt->base);
 
+	/* Confirm the inherited counter reload before handing it to core. */
+	if (wdt->sharkl5)
+		return readl_poll_timeout(wdt->base + SPRD_WDT_INT_RAW, val,
+				 !(val & SPRD_WDT_LD_BUSY_BIT), 10, 1000);
 	return 0;
 }
 
@@ -151,9 +157,17 @@ static int sprd_wdt_enable(struct sprd_wdt *wdt)
 		return ret;
 	ret = clk_prepare_enable(wdt->rtc_enable);
 	if (ret) {
-		clk_disable_unprepare(wdt->enable);
+		if (!wdt->sharkl5 ||
+		    !(readl_relaxed(wdt->base + SPRD_WDT_CTRL) & SPRD_WDT_CNT_EN_BIT))
+			clk_disable_unprepare(wdt->enable);
+		else
+			dev_warn(wdt->wdd.parent, "retaining running watchdog gate\n");
 		return ret;
 	}
+
+	/* SharkL5 probe must observe firmware mode without changing it. */
+	if (wdt->sharkl5)
+		return 0;
 
 	sprd_wdt_unlock(wdt->base);
 	val = readl_relaxed(wdt->base + SPRD_WDT_CTRL);
@@ -166,6 +180,12 @@ static int sprd_wdt_enable(struct sprd_wdt *wdt)
 static void sprd_wdt_disable(void *_data)
 {
 	struct sprd_wdt *wdt = _data;
+
+	if (wdt->sharkl5 &&
+	    (readl_relaxed(wdt->base + SPRD_WDT_CTRL) & SPRD_WDT_CNT_EN_BIT)) {
+		dev_warn(wdt->wdd.parent, "retaining running watchdog clocks\n");
+		return;
+	}
 
 	sprd_wdt_unlock(wdt->base);
 	writel_relaxed(0x0, wdt->base + SPRD_WDT_CTRL);
@@ -181,6 +201,18 @@ static int sprd_wdt_start(struct watchdog_device *wdd)
 	u32 val;
 	int ret;
 
+	if (wdt->sharkl5) {
+		val = readl_relaxed(wdt->base + SPRD_WDT_CTRL);
+		if ((val & SPRD_WDT_CNT_EN_BIT) && !(val & SPRD_WDT_NEW_VER_EN))
+			return -EOPNOTSUPP;
+		if (!(val & SPRD_WDT_CNT_EN_BIT)) {
+			sprd_wdt_unlock(wdt->base);
+			writel_relaxed(val | SPRD_WDT_NEW_VER_EN,
+				       wdt->base + SPRD_WDT_CTRL);
+			sprd_wdt_lock(wdt->base);
+		}
+	}
+
 	ret = sprd_wdt_load_value(wdt, wdd->timeout, wdd->pretimeout);
 	if (ret)
 		return ret;
@@ -193,6 +225,13 @@ static int sprd_wdt_start(struct watchdog_device *wdd)
 	set_bit(WDOG_HW_RUNNING, &wdd->status);
 
 	return 0;
+}
+
+/* A keepalive reload must not rewrite firmware interrupt/reset policy. */
+static int sprd_wdt_ping(struct watchdog_device *wdd)
+{
+	return sprd_wdt_load_value(to_sprd_wdt(wdd), wdd->timeout,
+				   wdd->pretimeout);
 }
 
 static int sprd_wdt_stop(struct watchdog_device *wdd)
@@ -248,6 +287,7 @@ static const struct watchdog_ops sprd_wdt_ops = {
 	.owner = THIS_MODULE,
 	.start = sprd_wdt_start,
 	.stop = sprd_wdt_stop,
+	.ping = sprd_wdt_ping,
 	.set_timeout = sprd_wdt_set_timeout,
 	.set_pretimeout = sprd_wdt_set_pretimeout,
 	.get_timeleft = sprd_wdt_get_timeleft,
@@ -265,12 +305,14 @@ static int sprd_wdt_probe(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
 	struct sprd_wdt *wdt;
+	u32 ctrl;
 	int ret;
 
 	wdt = devm_kzalloc(dev, sizeof(*wdt), GFP_KERNEL);
 	if (!wdt)
 		return -ENOMEM;
 
+	wdt->sharkl5 = of_device_is_compatible(dev->of_node, "sprd,sharkl5-wdt");
 	wdt->base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(wdt->base))
 		return PTR_ERR(wdt->base);
@@ -317,6 +359,22 @@ static int sprd_wdt_probe(struct platform_device *pdev)
 	watchdog_set_nowayout(&wdt->wdd, WATCHDOG_NOWAYOUT);
 	watchdog_init_timeout(&wdt->wdd, 0, dev);
 
+	if (wdt->sharkl5) {
+		ctrl = readl_relaxed(wdt->base + SPRD_WDT_CTRL);
+		dev_info(dev, "firmware CTRL=%#x (CNT_EN=%u NEW_VER=%u)\n",
+			 ctrl, !!(ctrl & SPRD_WDT_CNT_EN_BIT),
+			 !!(ctrl & SPRD_WDT_NEW_VER_EN));
+		if (ctrl & SPRD_WDT_CNT_EN_BIT) {
+			if (!(ctrl & SPRD_WDT_NEW_VER_EN))
+				return dev_err_probe(dev, -EOPNOTSUPP,
+					"running legacy mode; refusing mode change\n");
+			ret = sprd_wdt_ping(&wdt->wdd);
+			if (ret)
+				return dev_err_probe(dev, ret, "firmware reload failed\n");
+			set_bit(WDOG_HW_RUNNING, &wdt->wdd.status);
+		}
+	}
+
 	ret = devm_watchdog_register_device(dev, &wdt->wdd);
 	if (ret)
 		return ret;
@@ -330,6 +388,10 @@ static int __maybe_unused sprd_wdt_pm_suspend(struct device *dev)
 {
 	struct sprd_wdt *wdt = dev_get_drvdata(dev);
 
+	/* An inherited timer may be fed by core before userspace opens it. */
+	if (wdt->sharkl5 &&
+	    (readl_relaxed(wdt->base + SPRD_WDT_CTRL) & SPRD_WDT_CNT_EN_BIT))
+		return -EBUSY;
 	if (watchdog_active(&wdt->wdd))
 		sprd_wdt_stop(&wdt->wdd);
 	sprd_wdt_disable(wdt);
@@ -359,6 +421,7 @@ static const struct dev_pm_ops sprd_wdt_pm_ops = {
 
 static const struct of_device_id sprd_wdt_match_table[] = {
 	{ .compatible = "sprd,sp9860-wdt", },
+	{ .compatible = "sprd,sharkl5-wdt", },
 	{},
 };
 MODULE_DEVICE_TABLE(of, sprd_wdt_match_table);
