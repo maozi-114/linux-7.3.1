@@ -52,8 +52,46 @@ assert image_size == nm['_end'] - base
 # fdt_setprop_namelen(); only the out-of-line implementation must be linked.
 for key in ['fdt_open_into', 'fdt_setprop_namelen', 'fdt_pack']:
     assert key in nm, key
+# Early-boot path: the loader FDT is the only FDT mapped by the initial
+# idmap/__pi_early_map_kernel(); the embedded blob is picked up later in
+# setup_machine_fdt() through the normal FIX_FDT fixmap path.
+for key in ['__pi_early_map_kernel', '__pi_map_fdt', 'fixmap_remap_fdt',
+            'early_fixmap_init', '__set_fixmap', '__fdt_pointer',
+            'recovery_loader_fdt', '__recovery_dtb_start',
+            '__recovery_dtb_end', 'early_init_dt_scan']:
+    assert key in nm, key
+assert nm['__recovery_dtb_start'] < nm['__recovery_dtb_end'] <= nm['_edata']
+# Stage markers: the diagnostic recovery fragment requests them, so a missing
+# symbol means Kconfig dropped the option and must fail the build.
+assert c.get('CONFIG_ARM64_RECOVERY_EARLY_TRACE') == 'y', \
+    'recovery fragment requests ARM64_RECOVERY_EARLY_TRACE=y'
+trace_enabled = True
+if trace_enabled:
+    assert 'recovery_early_trace' in nm, 'early trace helper missing'
+    # "E7REC001" magic as emitted by arch/arm64/kernel/head.S (movz/movk x15).
+    magic = bytes.fromhex('afe886d24faaa8f26f08c6f20f26e6f2')
+    assert b.count(magic) == 1, 'early trace magic sequence count'
+    # 0x43474244 "DBGC" persistent_ram_buffer signature (w13 and w11 forms).
+    for sig in ('8d488852ed68a872', '8b488852eb68a872'):
+        assert bytes.fromhex(sig) in b, sig
+    # Stage call sites: mov w9,#N immediately followed by a bl.
+    for stage, mov in ((1, 0x52800029), (2, 0x52800049), (3, 0x52800069),
+                       (4, 0x52800089)):
+        needle = struct.pack('<I', mov)
+        found = False
+        pos = b.find(needle)
+        while pos >= 0:
+            word = struct.unpack_from('<I', b, pos + 4)[0]
+            if word & 0xFC000000 == 0x94000000:
+                found = True
+                break
+            pos = b.find(needle, pos + 1)
+        assert found, f'no bl call site for early trace stage {stage}'
+print('trace markers:', trace_enabled)
 report = dict(raw_Image_bytes=len(b), image_size=image_size, text_offset=offset,
               flags=flags, dtb_start_offset=start, dtb_end_offset=end,
-              dtb_bytes=len(dtb), source_commit=(a / 'source-commit.txt').read_text().strip())
+              dtb_bytes=len(dtb), early_trace=trace_enabled,
+              early_trace_symbol=nm.get('recovery_early_trace'),
+              source_commit=(a / 'source-commit.txt').read_text().strip())
 (a / 'Image-validation.json').write_text(json.dumps(report, indent=2) + '\n')
 print(json.dumps(report, indent=2))

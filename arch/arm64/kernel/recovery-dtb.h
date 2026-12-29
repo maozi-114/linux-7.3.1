@@ -3,9 +3,35 @@
 phys_addr_t recovery_loader_fdt __initdata;
 extern char __recovery_dtb_start[], __recovery_dtb_end[];
 
-static void __init recovery_prepare_fdt(void)
+/*
+ * Drop the loader FDT mapping from the FIX_FDT window.
+ *
+ * FIX_FDT is the base of a dedicated window of
+ * DIV_ROUND_UP(MAX_FDT_SIZE, PAGE_SIZE) + 1 pages. fixmap_remap_fdt() only
+ * writes the PTEs it needs, so re-mapping the same window for a smaller blob
+ * would leave the tail of the previous (loader) mapping behind. Clear every
+ * PTE instead: after this call nothing in the fixmap points at the loader
+ * FDT any more.
+ */
+static void __init recovery_unmap_fdt_window(void)
 {
-	/* Copy before remapping FIX_FDT: no pointer into old mapping survives. */
+	int idx;
+
+	for (idx = FIX_FDT; idx > FIX_FDT_END; idx--)
+		__set_fixmap(idx, 0, __pgprot(0));
+}
+
+/*
+ * Copy the loader FDT's /chosen state into the DTB embedded in the Image.
+ *
+ * The loader FDT is mapped read-only at FIX_FDT only for the duration of the
+ * reads below; every value that is needed later is copied into static
+ * __initdata first, so no pointer into the loader mapping survives the unmap
+ * that follows. The embedded DTB is then consumed through the ordinary
+ * FIX_FDT path by setup_machine_fdt(), exactly like an external fdt would be.
+ */
+static void __init recovery_prepare_fdt(phys_addr_t loader_fdt)
+{
 	static char args[COMMAND_LINE_SIZE] __initdata;
 	fdt64_t bounds[2];
 	const void *old, *prop;
@@ -15,7 +41,11 @@ static void __init recovery_prepare_fdt(void)
 	const char * const names[] = { "linux,initrd-start", "linux,initrd-end" };
 	int i;
 
-	old = fixmap_remap_fdt(recovery_loader_fdt, &size, PAGE_KERNEL_RO);
+	if (!loader_fdt || loader_fdt != recovery_loader_fdt)
+		panic("recovery-dtb: loader FDT %pa does not match boot args %pa",
+		      &loader_fdt, &recovery_loader_fdt);
+
+	old = fixmap_remap_fdt(loader_fdt, &size, PAGE_KERNEL_RO);
 	if (!old || fdt_check_header(old))
 		panic("recovery-dtb: invalid loader FDT; refusing lost initrd handoff");
 	chosen = fdt_path_offset(old, "/chosen");
@@ -42,6 +72,14 @@ static void __init recovery_prepare_fdt(void)
 		if (!start || end <= start)
 			panic("recovery-dtb: invalid initrd range");
 	}
+	/*
+	 * Nothing below dereferences "old" any more. Reserve the loader FDT the
+	 * way an unmodified boot would have, then tear its mapping down so the
+	 * embedded blob cannot inherit a stale FIX_FDT mapping.
+	 */
+	memblock_reserve(loader_fdt, size);
+	recovery_unmap_fdt_window();
+
 	/* dst is the writable kernel mapping, not the old FIX_FDT mapping. */
 	ret = fdt_open_into(dst, dst, __recovery_dtb_end - __recovery_dtb_start);
 	if (ret)
@@ -65,5 +103,9 @@ static void __init recovery_prepare_fdt(void)
 	}
 	if (fdt_pack(dst))
 		panic("recovery-dtb: cannot pack FDT");
-	/* Normal early_init_dt_scan now consumes the merged chosen exactly once. */
+	/*
+	 * FIX_FDT is now empty; setup_machine_fdt() maps the embedded DTB
+	 * (__pa_symbol(__recovery_dtb_start)) there and normal early DT scan
+	 * consumes the merged chosen exactly once.
+	 */
 }

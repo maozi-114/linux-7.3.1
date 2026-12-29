@@ -181,7 +181,15 @@ static void __init setup_machine_fdt(phys_addr_t dt_phys)
 	const char *name;
 
 #ifdef CONFIG_ARM64_RECOVERY_EMBEDDED_DTB
-	recovery_prepare_fdt();
+	/*
+	 * x0/x21 still carry the loader FDT here, so the initial idmap and
+	 * __pi_early_map_kernel() only ever mapped that external FDT. Take the
+	 * /chosen state over from it and continue with the DTB embedded in the
+	 * Image: from now on __fdt_pointer names the embedded copy.
+	 */
+	recovery_prepare_fdt(dt_phys);
+	dt_phys = __pa_symbol(__recovery_dtb_start);
+	__fdt_pointer = dt_phys;
 #endif
 	dt_virt = fixmap_remap_fdt(dt_phys, &size, PAGE_KERNEL);
 

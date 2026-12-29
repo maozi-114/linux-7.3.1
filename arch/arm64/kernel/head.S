@@ -84,12 +84,27 @@
 	 */
 SYM_CODE_START(primary_entry)
 	bl	record_mmu_state
+#ifdef CONFIG_ARM64_RECOVERY_EARLY_TRACE
+	mov	w9, #1
+	bl	recovery_early_trace
+#endif
 #ifdef CONFIG_ARM64_RECOVERY_EMBEDDED_DTB
-	/* Keep the loader FDT for chosen/initrd handoff in early C. */
+	/*
+	 * Keep the loader FDT in x0/x21: the initial idmap and
+	 * __pi_early_map_kernel() must only ever map the external loader
+	 * FDT. The embedded DTB lives inside the Image (already covered
+	 * by the initial idmap), so handing it to map_fdt() would treat
+	 * existing block descriptors as page tables. setup_machine_fdt()
+	 * selects the embedded copy instead. x22 keeps the loader FDT
+	 * for the chosen/initrd handoff in early C.
+	 */
 	mov	x22, x0
-	adr_l	x0, __recovery_dtb_start
 #endif
 	bl	preserve_boot_args
+#ifdef CONFIG_ARM64_RECOVERY_EARLY_TRACE
+	mov	w9, #2
+	bl	recovery_early_trace
+#endif
 
 	adrp	x1, early_init_stack
 	mov	sp, x1
@@ -97,6 +112,10 @@ SYM_CODE_START(primary_entry)
 	adrp	x0, __pi_init_idmap_pg_dir
 	mov	x1, xzr
 	bl	__pi_create_init_idmap
+#ifdef CONFIG_ARM64_RECOVERY_EARLY_TRACE
+	mov	w9, #3
+	bl	recovery_early_trace
+#endif
 
 	/*
 	 * If the page tables have been populated with non-cacheable
@@ -132,8 +151,91 @@ SYM_CODE_START(primary_entry)
 	 * the TCR will have been set.
 	 */
 	bl	__cpu_setup			// initialise processor
+#ifdef CONFIG_ARM64_RECOVERY_EARLY_TRACE
+	mov	w9, #4
+	bl	recovery_early_trace
+#endif
 	b	__primary_switch
 SYM_CODE_END(primary_entry)
+
+#ifdef CONFIG_ARM64_RECOVERY_EARLY_TRACE
+/*
+ * Optional diagnostic breadcrumbs for the embedded-DTB recovery image.
+ *
+ * Called with the MMU and caches off, w9 = stage (1..4). Only x9-x15 are
+ * clobbered: x0-x8 (boot arguments, idmap result) and x19-x22 (MMU state,
+ * FDT pointers) are preserved, and no stack or C runtime is used. If the
+ * loader entered with the MMU on, nothing is written at all.
+ *
+ * Records are appended to the unused ramoops pmsg zone at 0x9eff8000 as
+ * a "persistent_ram_buffer": sig=0x43474244, start, size, then 16-byte
+ * records of {magic "E7REC001", stage, stage ^ 0x5a5a5a5a}. The zone is
+ * only written when it is completely zero (fresh zone) or already holds
+ * nothing but our own records, so neither the console zone nor any pstore
+ * data is ever touched. Otherwise the helper returns without writing.
+ */
+SYM_CODE_START_LOCAL(recovery_early_trace)
+	/*
+	 * The zone is addressed by its physical address, so only touch it when
+	 * we entered with the MMU off (x19 from record_mmu_state() is zero).
+	 */
+	cbnz	x19, .Ltrace_done
+	mov	x10, #0x8000
+	movk	x10, #0x9eff, lsl #16		// x10 = 0x9eff8000 pmsg zone
+	mov	x15, #0x3745
+	movk	x15, #0x4552, lsl #16
+	movk	x15, #0x3043, lsl #32
+	movk	x15, #0x3130, lsl #48		// x15 = "E7REC001"
+	ldr	w11, [x10]			// existing header sig
+	mov	w13, #0x4244
+	movk	w13, #0x4347, lsl #16		// 0x43474244 "DBGC"
+	cmp	w11, w13
+	b.ne	.Ltrace_claim_zone
+	ldr	w12, [x10, #8]			// existing header size
+	cmp	w12, #16
+	b.lo	.Ltrace_done
+	mov	w13, #32740			// zone data capacity - 16
+	cmp	w12, w13			// room for one more record?
+	b.hi	.Ltrace_done
+	tst	w12, #15
+	b.ne	.Ltrace_done
+	add	x13, x10, #12
+	ldr	x14, [x13]
+	cmp	x14, x15			// our own record format?
+	b.ne	.Ltrace_done
+	add	x13, x13, x12			// append behind older records
+	b	.Ltrace_store
+.Ltrace_claim_zone:
+	mov	x11, x10
+	mov	w14, #0x1000			// 0x8000 / 8
+.Ltrace_zero_loop:
+	ldr	x12, [x11], #8
+	cbnz	x12, .Ltrace_done		// not ours: never modify
+	subs	w14, w14, #1
+	b.ne	.Ltrace_zero_loop
+	// Zone is all zero: publish a valid header, size last.
+	mov	w11, #0x4244
+	movk	w11, #0x4347, lsl #16
+	str	w11, [x10]			// sig
+	str	wzr, [x10, #4]			// start = 0
+	str	wzr, [x10, #8]			// size = 0 until record is in
+	mov	w12, #0
+	add	x13, x10, #12
+.Ltrace_store:
+	str	x15, [x13]			// record magic
+	str	w9, [x13, #8]			// stage
+	mov	w14, #0x5a5a
+	movk	w14, #0x5a5a, lsl #16
+	eor	w14, w14, w9
+	str	w14, [x13, #12]			// stage check
+	dsb	sy
+	add	w12, w12, #16
+	str	w12, [x10, #8]			// publish new size last
+	dsb	sy
+.Ltrace_done:
+	ret
+SYM_CODE_END(recovery_early_trace)
+#endif
 
 	__INIT
 SYM_CODE_START_LOCAL(record_mmu_state)

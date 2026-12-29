@@ -2520,6 +2520,19 @@ config ARM64_RECOVERY_EMBEDDED_DTB
 	  This is not a supported EFI boot mode.
 	  Leave disabled for ordinary kernels.
 
+config ARM64_RECOVERY_EARLY_TRACE
+	bool "Early boot stage markers in the unused ramoops pmsg zone"
+	depends on ARM64_RECOVERY_EMBEDDED_DTB
+	default n
+	help
+	  Write four 16-byte stage markers (head.S entry, boot args saved,
+	  initial idmap built, CPU setup done) straight to the ramoops pmsg
+	  zone at 0x9eff8000 while the MMU is still off, so that a hang before
+	  any console output leaves readable evidence in pstore. The zone is
+	  only written when it is entirely zero or already contains nothing
+	  but these markers; the console zone and existing pstore data are
+	  never modified. Diagnostic only: leave disabled for normal kernels.
+
 config ARM64_RECOVERY_DTB_PATH
 	string "Diagnostic recovery DTB path (relative to source tree or absolute)"
 	depends on ARM64_RECOVERY_EMBEDDED_DTB
