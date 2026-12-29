@@ -276,6 +276,12 @@ SECTIONS
 	__pi_init_idmap_pg_end = .;
 
 	.init.data : {
+#ifdef CONFIG_ARM64_RECOVERY_EMBEDDED_DTB
+		. = ALIGN(8);
+		__recovery_dtb_start = .;
+		KEEP(*(.init.recovery.dtb))
+		__recovery_dtb_end = .;
+#endif
 		INIT_DATA
 		INIT_SETUP(16)
 		INIT_CALLS
@@ -418,6 +424,14 @@ ASSERT(__hyp_bss_start == __bss_start, "HYP and Host BSS are misaligned")
  * If padding is applied before .head.text, virt<->phys conversions will fail.
  */
 ASSERT(_text == KIMAGE_VADDR, "HEAD is misaligned")
+
+#ifdef CONFIG_ARM64_RECOVERY_EMBEDDED_DTB
+ASSERT((__recovery_dtb_start & 7) == 0, "Recovery DTB is misaligned")
+ASSERT(__recovery_dtb_end > __recovery_dtb_start, "Recovery DTB is empty")
+ASSERT(__recovery_dtb_end - __recovery_dtb_start <= SZ_2M,
+       "Recovery DTB exceeds arm64 FDT limit")
+ASSERT(__recovery_dtb_end <= _edata, "Recovery DTB outside loaded Image")
+#endif
 
 ASSERT(swapper_pg_dir - reserved_pg_dir == RESERVED_SWAPPER_OFFSET,
        "RESERVED_SWAPPER_OFFSET is wrong!")

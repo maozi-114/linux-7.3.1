@@ -27,6 +27,9 @@
 #include <linux/proc_fs.h>
 #include <linux/memblock.h>
 #include <linux/of_fdt.h>
+#ifdef CONFIG_ARM64_RECOVERY_EMBEDDED_DTB
+#include <linux/libfdt.h>
+#endif
 #include <linux/efi.h>
 #include <linux/psci.h>
 #include <linux/sched/task.h>
@@ -54,6 +57,10 @@
 #include <asm/efi.h>
 #include <asm/xen/hypervisor.h>
 #include <asm/mmu_context.h>
+
+#ifdef CONFIG_ARM64_RECOVERY_EMBEDDED_DTB
+#include "recovery-dtb.h"
+#endif
 
 static int num_standard_resources;
 static struct resource *standard_resources;
@@ -170,8 +177,13 @@ static void __init smp_build_mpidr_hash(void)
 static void __init setup_machine_fdt(phys_addr_t dt_phys)
 {
 	int size = 0;
-	void *dt_virt = fixmap_remap_fdt(dt_phys, &size, PAGE_KERNEL);
+	void *dt_virt;
 	const char *name;
+
+#ifdef CONFIG_ARM64_RECOVERY_EMBEDDED_DTB
+	recovery_prepare_fdt();
+#endif
+	dt_virt = fixmap_remap_fdt(dt_phys, &size, PAGE_KERNEL);
 
 	if (dt_virt)
 		memblock_reserve(dt_phys, size);

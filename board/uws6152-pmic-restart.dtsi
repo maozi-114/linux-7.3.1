@@ -1,0 +1,60 @@
+/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
+/*
+ * Candidate addition to uws6152-minimal.dts; include AFTER its root node.
+ * ADI/hwspinlock addresses, hardware channels and topology from running FDT.
+ * No guessed ADI hwlock: shipping ADI node has no hwlocks property.
+ * Explicit enable clocks consume the real SharkL5 AON gate provider.
+ * Does not enable the full SC2730 MFD/regulators or AP watchdog.
+ */
+&{/soc} {
+	pmic_aon_syscon: syscon@327d0000 {
+		compatible = "syscon";
+		#syscon-cells = <2>;
+		reg = <0 0x327d0000 0 0x10000>;
+	};
+
+	pmic_aon_gate: aonapb-gate {
+		compatible = "sprd,sharkl5-aon-gate";
+		sprd,syscon = <&pmic_aon_syscon>;
+		clocks = <&ph_1d>;
+		#clock-cells = <1>;
+	};
+
+	pmic_aon: aon {
+		compatible = "simple-bus";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+
+		pmic_hwlock: hwspinlock@327f0000 {
+			compatible = "sprd,sharkl5-hwspinlock";
+			reg = <0 0x327f0000 0 0x10000>;
+			#hwlock-cells = <1>;
+			clock-names = "enable";
+			clocks = <&pmic_aon_gate 25>; /* CLK_SPLK_EB */
+		};
+
+		pmic_adi: spi@32100000 {
+			compatible = "sprd,sharkl5-adi";
+			reg = <0 0x32100000 0 0x100000>;
+			#address-cells = <1>;
+			#size-cells = <0>;
+			clock-names = "enable";
+			clocks = <&pmic_aon_gate 38>; /* CLK_ADI_EB */
+			sprd,hw-channels = <2 0x18cc 3 0x18cc 15 0x1874
+				17 0x1844 19 0x1854 30 0x1820
+				35 0x19b8 39 0x19ac>;
+
+			pmic@0 {
+				compatible = "sprd,sc2730";
+				reg = <0>;
+				spi-max-frequency = <26000000>;
+				interrupts = <0 173 4>;
+				interrupt-controller;
+				#interrupt-cells = <2>;
+				#address-cells = <1>;
+				#size-cells = <0>;
+			};
+		};
+	};
+};

@@ -82,6 +82,14 @@ $(obj)/vdso32-wrap.o: $(obj)/vdso32/vdso.so
 
 obj-y					+= probes/
 obj-y					+= head.o
+obj-$(CONFIG_ARM64_RECOVERY_EMBEDDED_DTB) += recovery-dtb.o
+
+ifeq ($(CONFIG_ARM64_RECOVERY_EMBEDDED_DTB),y)
+recovery_dtb_name := $(subst ",,$(CONFIG_ARM64_RECOVERY_DTB_PATH))
+recovery_dtb_path := $(if $(filter /%,$(recovery_dtb_name)),$(recovery_dtb_name),$(abspath $(srctree)/$(recovery_dtb_name)))
+AFLAGS_recovery-dtb.o += -DRECOVERY_DTB_FILE='"$(recovery_dtb_path)"'
+$(obj)/recovery-dtb.o: $(recovery_dtb_path)
+endif
 always-$(KBUILD_BUILTIN)		+= vmlinux.lds
 
 ifeq ($(CONFIG_DEBUG_EFI),y)

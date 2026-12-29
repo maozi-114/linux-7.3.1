@@ -44,6 +44,14 @@ description: |
 
 allOf:
   - $ref: /schemas/spi/spi-controller.yaml#
+  - if:
+      properties:
+        compatible:
+          const: sprd,sharkl5-adi
+    then:
+      required:
+        - clocks
+        - clock-names
 
 properties:
   compatible:
@@ -51,9 +59,16 @@ properties:
       - sprd,sc9860-adi
       - sprd,sc9863-adi
       - sprd,ums512-adi
+      - sprd,sharkl5-adi
 
   reg:
     maxItems: 1
+
+  clocks:
+    maxItems: 1
+
+  clock-names:
+    const: enable
 
   hwlocks:
     maxItems: 1

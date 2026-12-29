@@ -2507,6 +2507,27 @@ endmenu # "Kernel Features"
 
 menu "Boot options"
 
+config ARM64_RECOVERY_EMBEDDED_DTB
+	bool "Use embedded recovery DTB (diagnostic direct Image boot only)"
+	depends on OF && BLK_DEV_INITRD
+	select LIBFDT
+	default n
+	help
+	  Replace the bootloader FDT pointer before saving boot arguments.
+	  Only chosen bootargs and the external initrd bounds are copied from
+	  the loader FDT before the first DT scan. This preserves a recovery
+	  ramdisk handoff but does not provide missing TWRP device drivers.
+	  This is not a supported EFI boot mode.
+	  Leave disabled for ordinary kernels.
+
+config ARM64_RECOVERY_DTB_PATH
+	string "Diagnostic recovery DTB path (relative to source tree or absolute)"
+	depends on ARM64_RECOVERY_EMBEDDED_DTB
+	default "board/uws6152-recovery.dtb"
+	help
+	  Valid, 8-byte-aligned DTB embedded in the linked kernel Image.
+	  It must describe this board and reserve all firmware-owned memory.
+
 config ARM64_ACPI_PARKING_PROTOCOL
 	bool "Enable support for the ARM64 ACPI parking protocol"
 	depends on ACPI

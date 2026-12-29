@@ -84,6 +84,11 @@
 	 */
 SYM_CODE_START(primary_entry)
 	bl	record_mmu_state
+#ifdef CONFIG_ARM64_RECOVERY_EMBEDDED_DTB
+	/* Keep the loader FDT for chosen/initrd handoff in early C. */
+	mov	x22, x0
+	adr_l	x0, __recovery_dtb_start
+#endif
 	bl	preserve_boot_args
 
 	adrp	x1, early_init_stack
@@ -229,6 +234,9 @@ SYM_FUNC_START_LOCAL(__primary_switched)
 	mov	x29, sp
 
 	str_l	x21, __fdt_pointer, x5		// Save FDT pointer
+#ifdef CONFIG_ARM64_RECOVERY_EMBEDDED_DTB
+	str_l	x22, recovery_loader_fdt, x5
+#endif
 
 	adrp	x4, _text			// Save the offset between
 	sub	x4, x4, x0			// the kernel virtual and

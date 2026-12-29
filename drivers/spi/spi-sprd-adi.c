@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: GPL-2.0
  */
 
+#include <linux/clk.h>
 #include <linux/delay.h>
 #include <linux/hwspinlock.h>
 #include <linux/init.h>
@@ -137,6 +138,7 @@ struct sprd_adi_wdg {
 struct sprd_adi_data {
 	u32 slave_offset;
 	u32 slave_addr_size;
+	bool atomic_restart;
 	int (*read_check)(u32 val, u32 reg);
 	int (*restart)(struct sys_off_data *data);
 	void (*wdg_rst)(void *p);
@@ -218,13 +220,17 @@ static int sprd_adi_read(struct sprd_adi *sadi, u32 reg, u32 *read_val)
 {
 	int read_timeout = ADI_READ_TIMEOUT;
 	unsigned long flags;
+	bool atomic_lock = sadi->data->atomic_restart && irqs_disabled();
 	u32 val;
 	int ret = 0;
 
 	if (sadi->hwlock) {
-		ret = hwspin_lock_timeout_irqsave(sadi->hwlock,
-						  ADI_HWSPINLOCK_TIMEOUT,
-						  &flags);
+		if (atomic_lock)
+			ret = hwspin_lock_timeout_in_atomic(sadi->hwlock, 5);
+		else
+			ret = hwspin_lock_timeout_irqsave(sadi->hwlock,
+							 ADI_HWSPINLOCK_TIMEOUT,
+							 &flags);
 		if (ret) {
 			dev_err(sadi->dev, "get the hw lock failed\n");
 			return ret;
@@ -276,8 +282,12 @@ static int sprd_adi_read(struct sprd_adi *sadi, u32 reg, u32 *read_val)
 	*read_val = val & RD_VALUE_MASK;
 
 out:
-	if (sadi->hwlock)
-		hwspin_unlock_irqrestore(sadi->hwlock, &flags);
+	if (sadi->hwlock) {
+		if (atomic_lock)
+			hwspin_unlock_in_atomic(sadi->hwlock);
+		else
+			hwspin_unlock_irqrestore(sadi->hwlock, &flags);
+	}
 	return ret;
 }
 
@@ -285,12 +295,16 @@ static int sprd_adi_write(struct sprd_adi *sadi, u32 reg, u32 val)
 {
 	u32 timeout = ADI_FIFO_DRAIN_TIMEOUT;
 	unsigned long flags;
+	bool atomic_lock = sadi->data->atomic_restart && irqs_disabled();
 	int ret;
 
 	if (sadi->hwlock) {
-		ret = hwspin_lock_timeout_irqsave(sadi->hwlock,
-						  ADI_HWSPINLOCK_TIMEOUT,
-						  &flags);
+		if (atomic_lock)
+			ret = hwspin_lock_timeout_in_atomic(sadi->hwlock, 5);
+		else
+			ret = hwspin_lock_timeout_irqsave(sadi->hwlock,
+							 ADI_HWSPINLOCK_TIMEOUT,
+							 &flags);
 		if (ret) {
 			dev_err(sadi->dev, "get the hw lock failed\n");
 			return ret;
@@ -325,8 +339,12 @@ static int sprd_adi_write(struct sprd_adi *sadi, u32 reg, u32 val)
 	}
 
 out:
-	if (sadi->hwlock)
-		hwspin_unlock_irqrestore(sadi->hwlock, &flags);
+	if (sadi->hwlock) {
+		if (atomic_lock)
+			hwspin_unlock_in_atomic(sadi->hwlock);
+		else
+			hwspin_unlock_irqrestore(sadi->hwlock, &flags);
+	}
 	return ret;
 }
 
@@ -456,6 +474,71 @@ static int sprd_adi_restart_sc9860(struct sys_off_data *data)
 	return sprd_adi_restart(data->cb_data, data->mode, data->cmd, &wdg);
 }
 
+/* SharkL5 uses the SC2730 watchdog, not the SC9860 PMIC layout. */
+#define SC2730_RST_STATUS	0x1bac
+#define SC2730_MODULE_EN	0x1808
+#define SC2730_CLK_EN		0x1810
+#define SC2730_WDG_BASE		0x40
+
+static int sprd_adi_update_bits(struct sprd_adi *sadi, u32 reg,
+			       u32 mask, u32 bits)
+{
+	u32 val;
+	int ret;
+
+	ret = sprd_adi_read(sadi, reg, &val);
+	if (ret)
+		return ret;
+	return sprd_adi_write(sadi, reg, (val & ~mask) | bits);
+}
+
+static int sprd_adi_restart_sharkl5(struct sys_off_data *data)
+{
+	struct sprd_adi *sadi = data->cb_data;
+	u32 reason = HWRST_STATUS_NORMAL;
+	int ret;
+
+	/* emergency_restart() passes no command; preserve normal boot mode. */
+	if (data->cmd && !strcmp(data->cmd, "panic"))
+		reason = HWRST_STATUS_PANIC;
+
+	ret = sprd_adi_update_bits(sadi, SC2730_RST_STATUS,
+				   HWRST_STATUS_WATCHDOG, reason);
+	if (ret)
+		goto failed;
+	ret = sprd_adi_update_bits(sadi, SC2730_MODULE_EN, 0, BIT_WDG_EN);
+	if (ret)
+		goto failed;
+	ret = sprd_adi_update_bits(sadi, SC2730_CLK_EN, 0, BIT_WDG_EN);
+	if (ret)
+		goto failed;
+	ret = sprd_adi_write(sadi, SC2730_WDG_BASE + REG_WDG_LOCK,
+			     WDG_UNLOCK_KEY);
+	if (ret)
+		goto failed;
+	ret = sprd_adi_write(sadi, SC2730_WDG_BASE + REG_WDG_LOAD_LOW,
+			     WDG_LOAD_VAL & WDG_LOAD_MASK);
+	if (ret)
+		goto failed;
+	ret = sprd_adi_write(sadi, SC2730_WDG_BASE + REG_WDG_LOAD_HIGH, 0);
+	if (ret)
+		goto failed;
+	ret = sprd_adi_update_bits(sadi, SC2730_WDG_BASE + REG_WDG_CTRL,
+				   0, BIT_WDG_RUN | BIT_WDG_RST);
+	if (ret)
+		goto failed;
+	ret = sprd_adi_drain_fifo(sadi);
+	if (ret)
+		goto failed;
+	mdelay(1000);
+	dev_emerg(sadi->dev, "SC2730 watchdog did not restart system\n");
+	return NOTIFY_DONE;
+
+failed:
+	dev_emerg(sadi->dev, "SC2730 restart ADI access failed: %d\n", ret);
+	return NOTIFY_DONE;
+}
+
 static void sprd_adi_hw_init(struct sprd_adi *sadi)
 {
 	struct device_node *np = sadi->dev->of_node;
@@ -511,6 +594,7 @@ static int sprd_adi_probe(struct platform_device *pdev)
 	struct spi_controller *ctlr;
 	struct sprd_adi *sadi;
 	struct resource *res;
+	struct clk *clk;
 	u16 num_chipselect;
 	int ret;
 
@@ -545,6 +629,17 @@ static int sprd_adi_probe(struct platform_device *pdev)
 	sadi->ctlr = ctlr;
 	sadi->dev = &pdev->dev;
 	sadi->data = data;
+	/* The shipping SharkL5 DT has no hwlocks; preserve that topology. */
+	if (data->atomic_restart) {
+		clk = devm_clk_get_enabled(&pdev->dev, "enable");
+		if (IS_ERR(clk))
+			return dev_err_probe(&pdev->dev, PTR_ERR(clk),
+					     "failed to enable ADI clock\n");
+	}
+	if (of_property_present(np, "hwlocks") &&
+	    !IS_ENABLED(CONFIG_HWSPINLOCK))
+		return dev_err_probe(&pdev->dev, -EINVAL,
+				     "configured hwlock support is disabled\n");
 	ret = of_hwspin_lock_get_id(np, 0);
 	if (ret > 0 || (IS_ENABLED(CONFIG_HWSPINLOCK) && ret == 0)) {
 		sadi->hwlock =
@@ -613,6 +708,15 @@ static struct sprd_adi_data ums512_data = {
 	.read_check = sprd_adi_read_check_r3,
 };
 
+static struct sprd_adi_data sharkl5_data = {
+	.slave_offset = ADI_15BIT_SLAVE_OFFSET,
+	/* The vendor driver validates only the first 8 KiB slave window. */
+	.slave_addr_size = SZ_8K,
+	.read_check = sprd_adi_read_check_r3,
+	.restart = sprd_adi_restart_sharkl5,
+	.atomic_restart = true,
+};
+
 static const struct of_device_id sprd_adi_of_match[] = {
 	{
 		.compatible = "sprd,sc9860-adi",
@@ -621,6 +725,10 @@ static const struct of_device_id sprd_adi_of_match[] = {
 	{
 		.compatible = "sprd,sc9863-adi",
 		.data = &sc9863_data,
+	},
+	{
+		.compatible = "sprd,sharkl5-adi",
+		.data = &sharkl5_data,
 	},
 	{
 		.compatible = "sprd,ums512-adi",

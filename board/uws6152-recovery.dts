@@ -1,0 +1,202 @@
+/dts-v1/;
+/* Derived from running-fdt.dtb. No inferred addresses, clocks or RAM. */
+/ {
+	interrupt-parent = <0x01>;
+	#address-cells = <0x02>;
+	#size-cells = <0x02>;
+	cpuinfo_hardware = "Unisoc UWS6152";
+	model = "Unisoc UWS6152 1H10 board";
+	compatible = "sprd,uws6152";
+	sprd,sc-id = <0x1808 0x01 0x20000>;
+	aliases { serial1 = "/soc/ap-apb/serial@70100000"; };
+	chosen {
+		stdout-path = "/soc/ap-apb/serial@70100000";
+		bootargs = "earlycon=sprd_serial,0x70100000,115200n8 console=ttyS1,115200n8 keep_bootcon clk_ignore_unused rdinit=/init";
+	};
+	ph_d0: soc {
+		compatible = "simple-bus";
+		#address-cells = <0x02>;
+		#size-cells = <0x02>;
+		ranges;
+		phandle = <0xd0>;
+		ph_83: syscon@71000000 {
+			compatible = "syscon";
+			#syscon-cells = <0x02>;
+			reg = <0x00 0x71000000 0x00 0x10000>;
+			phandle = <0x83>;
+		};
+		ap-apb {
+			compatible = "simple-bus";
+			#address-cells = <0x02>;
+			#size-cells = <0x02>;
+			ranges;
+			ph_e8: serial@70100000 {
+				compatible = "sprd,ums312-uart\0sprd,sc9836-uart";
+				reg = <0x00 0x70100000 0x00 0x100>;
+				interrupts = <0x00 0x03 0x04>;
+				status = "okay";
+				clock-names = "enable\0uart\0source";
+				clocks = <&ph_1b 0xf &ph_1c 0x2 &ph_1d>;
+				phandle = <0xe8>;
+			};
+		};
+		ph_1c: clock-controller@20200000 {
+			compatible = "sprd,sharkl5-ap-clk";
+			reg = <0x00 0x20200000 0x00 0x1000>;
+			clocks = <&ph_1b 0x4>;
+			#clock-cells = <0x01>;
+			phandle = <0x1c>;
+		};
+		ph_1b: apapb-gate {
+			compatible = "sprd,sharkl5-apapb-gate";
+			sprd,syscon = <0x83>;
+			clocks = <&ph_1d>;
+			#clock-cells = <0x01>;
+			phandle = <0x1b>;
+		};
+	};
+	ph_1d: ext-26m {
+		compatible = "fixed-clock";
+		#clock-cells = <0x00>;
+		clock-frequency = <0x18cba80>;
+		clock-output-names = "ext-26m";
+		phandle = <0x1d>;
+	};
+	cpus {
+		#address-cells = <0x02>;
+		#size-cells = <0x00>;
+		cpu-map {
+			cluster0 {
+				core0 {
+					cpu = <0x8f>;
+				};
+				core1 {
+					cpu = <0x91>;
+				};
+				core2 {
+					cpu = <0x93>;
+				};
+			};
+			cluster1 {
+				core0 {
+					cpu = <0x95>;
+				};
+			};
+		};
+		ph_8f: cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55\0arm,armv8";
+			reg = <0x00 0x00>;
+			enable-method = "psci";
+			capacity-dmips-mhz = <0x220>;
+			phandle = <0x8f>;
+		};
+		ph_91: cpu@100 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55\0arm,armv8";
+			reg = <0x00 0x100>;
+			enable-method = "psci";
+			capacity-dmips-mhz = <0x220>;
+			phandle = <0x91>;
+		};
+		ph_93: cpu@200 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55\0arm,armv8";
+			reg = <0x00 0x200>;
+			enable-method = "psci";
+			capacity-dmips-mhz = <0x220>;
+			phandle = <0x93>;
+		};
+		ph_95: cpu@300 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a75\0arm,armv8";
+			reg = <0x00 0x300>;
+			enable-method = "psci";
+			capacity-dmips-mhz = <0x400>;
+			phandle = <0x95>;
+		};
+	};
+	psci {
+		compatible = "arm,psci-0.2";
+		method = "smc";
+	};
+	ph_1: interrupt-controller@12000000 {
+		compatible = "arm,gic-v3";
+		#interrupt-cells = <0x03>;
+		#address-cells = <0x02>;
+		#size-cells = <0x02>;
+		ranges;
+		redistributor-stride = <0x00 0x20000>;
+		#redistributor-regions = <0x01>;
+		interrupt-controller;
+		reg = <0x00 0x12000000 0x00 0x20000 0x00 0x12040000 0x00 0x80000>;
+		interrupts = <0x01 0x09 0x04>;
+		phandle = <0x01>;
+	};
+	timer {
+		compatible = "arm,armv8-timer";
+		interrupts = <0x01 0x0d 0x04 0x01 0x0e 0x04 0x01 0x0b 0x04 0x01 0x0a 0x04>;
+		arm,no-tick-in-suspend;
+	};
+	ph_15d: reserved-memory {
+		#address-cells = <0x02>;
+		#size-cells = <0x02>;
+		ranges;
+		phandle = <0x15d>;
+		ph_b7: warm-boot@0x853f0000 {
+			reg = <0x00 0x853f0000 0x00 0x10000>;
+			phandle = <0xb7>;
+		};
+		ph_c4: ddrbist-mem@80000000 {
+			reg = <0x00 0x80000000 0x00 0x1000>;
+			phandle = <0xc4>;
+		};
+		ph_98: audio-mem@87400000 {
+			reg = <0x00 0x87400000 0x00 0x400000>;
+			phandle = <0x98>;
+		};
+		ph_c6: sipc-mem@87800000 {
+			reg = <0x00 0x87800000 0x00 0x400000>;
+			phandle = <0xc6>;
+		};
+		ph_99: audiodsp-mem@89000000 {
+			reg = <0x00 0x89000000 0x00 0x500000>;
+			phandle = <0x99>;
+		};
+		ph_c5: cp-modem@89600000 {
+			reg = <0x00 0x89600000 0x00 0x4600000>;
+			phandle = <0xc5>;
+		};
+		ph_16e: sml-mem@94000000 {
+			reg = <0x00 0x94000000 0x00 0x20000>;
+			phandle = <0x16e>;
+		};
+		ph_16f: tos-mem@94020000 {
+			reg = <0x00 0x94020000 0x00 0xbe0000>;
+			phandle = <0x16f>;
+		};
+		ph_32: writeback@9eb0c000 {
+			reg = <0x00 0x9eb0c000 0x00 0x12d000>;
+			phandle = <0x32>;
+		};
+		ph_cb: framebuffer-mem@9ec39000 {
+			reg = <0x00 0x9ec39000 0x00 0x387000>;
+			phandle = <0xcb>;
+		};
+		ph_15e: pstore@9efc0000 {
+			compatible = "ramoops";
+			reg = <0x00 0x9efc0000 0x00 0x40000>;
+			record-size = <0x8000>;
+			console-size = <0x8000>;
+			pmsg-size = <0x8000>;
+			phandle = <0x15e>;
+		};
+	};
+	ph_c3: memory {
+		reg = <0x00 0x80000000 0x00 0xfffff000>;
+		device_type = "memory";
+		phandle = <0xc3>;
+	};
+};
+
+/include/ "uws6152-pmic-restart.dtsi"
