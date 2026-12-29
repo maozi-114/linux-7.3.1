@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
-/* Kept inside _edata/_end; never append a blob after Image. */
-.section .init.recovery.dtb, "a"
+/* Live OF properties and aliases retain pointers into this blob. */
+/* Keep it writable for /chosen handoff and resident after free_initmem(). */
+.section .recovery.dtb, "aw"
 .balign 8
 .incbin RECOVERY_DTB_FILE
 /* Writable room for the loader's chosen properties; part of image_size. */

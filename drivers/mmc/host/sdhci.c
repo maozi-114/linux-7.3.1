@@ -1690,6 +1690,19 @@ static bool sdhci_send_command(struct sdhci_host *host, struct mmc_command *cmd)
 			sdhci_external_dma_prepare_data(host, cmd);
 		else
 			sdhci_prepare_data(host, cmd);
+		/* Some controllers have no validated PIO data path.  In particular,
+		 * DMA mapping failure must never turn into false DATA_END success.
+		 * No command has reached hardware yet; use normal request cleanup.
+		 */
+		if ((host->quirks2 & SDHCI_QUIRK2_NO_PIO) &&
+		    !(host->flags & SDHCI_REQ_USE_DMA)) {
+			sg_miter_stop(&host->sg_miter);
+			cmd->error = -EIO;
+			cmd->data->error = -EIO;
+			cmd->data->bytes_xfered = 0;
+			sdhci_finish_mrq(host, cmd->mrq);
+			return true;
+		}
 	}
 
 	sdhci_writel(host, cmd->arg, SDHCI_ARGUMENT);

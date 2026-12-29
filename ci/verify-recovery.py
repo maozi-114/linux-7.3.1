@@ -89,7 +89,10 @@ start = nm['__recovery_dtb_start'] - base
 end = nm['__recovery_dtb_end'] - base
 assert start % 8 == 0 and b[start:start + len(dtb)] == dtb
 assert start + len(dtb) <= end <= len(b) <= image_size
+assert 0 < end - start <= 2 * 1024 * 1024, 'ARM64 FDT size limit'
 assert nm['__recovery_dtb_end'] <= nm['_edata']
+assert nm['__init_end'] <= nm['__recovery_dtb_start'], \
+    'live OF strings must survive free_initmem()'
 assert image_size == nm['_end'] - base
 # libfdt.h implements fdt_setprop() as a static inline wrapper around
 # fdt_setprop_namelen(); only the out-of-line implementation must be linked.
@@ -131,11 +134,24 @@ if trace_enabled:
                 break
             pos = b.find(needle, pos + 1)
         assert found, f'no bl call site for early trace stage {stage}'
+# Verify the actual linked DMA transport and diagnostic messages, not old PIO text.
+for key in ['r11p1_dma_mask', 'sdhci_prepare_dma', 'sdhci_setup_host', '__sdhci_add_host']:
+    assert key in nm, key
+for marker in [b'experimental R11P1 ADMA2-32 RO:', b'DMA ready: ADMA2-32',
+               b'EXT_CSD DMA: used=%u mode=ADMA2-32',
+               b'ADMA2-32/V4 setup failed; no PIO fallback']:
+    assert marker in b, marker
+assert b'experimental R11P1 PIO RO:' not in b
 assert b'enforcing=0 androidboot.selinux=permissive' in b
 print('trace markers:', trace_enabled)
 report = dict(raw_Image_bytes=len(b), image_size=image_size, text_offset=offset,
               flags=flags, dtb_start_offset=start, dtb_end_offset=end,
-              dtb_bytes=len(dtb), early_trace=trace_enabled,
+              dtb_bytes=len(dtb), dtb_reserved_bytes=end - start,
+              init_end_offset=nm['__init_end'] - base,
+              edata_offset=nm['_edata'] - base,
+              dtb_survives_free_initmem=nm['__init_end'] <= nm['__recovery_dtb_start'],
+              emmc_transport='ADMA2-32 read-only; no PIO fallback',
+              early_trace=trace_enabled,
               early_trace_symbol=nm.get('recovery_early_trace'),
               source_commit=(a / 'source-commit.txt').read_text().strip())
 (a / 'Image-validation.json').write_text(json.dumps(report, indent=2) + '\n')

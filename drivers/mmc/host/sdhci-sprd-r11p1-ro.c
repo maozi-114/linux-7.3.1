@@ -2,7 +2,7 @@
 /* R11P1 first enumeration diagnostic. Derived from sdhci-sprd.c
  * Copyright (C) 2018 Spreadtrum, Inc.
  * Original author: Chunyan Zhang <chunyan.zhang@unisoc.com>
- * No DMA, no tuning, no supply/pin reprogramming, no media writes.
+ * ADMA2 reads only; no tuning, supply/pin reprogramming or media writes.
  */
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
@@ -22,8 +22,8 @@
 
 #define SDHCI_SPRD_MAX_CUR 0xFFFFFF
 #define SDHCI_HW_RESET_CARD BIT(3)
-/* R11P1 WR_RDY/RD_RDY are documented, but shipping driver never used PIO. */
-#define SDHCI_SPRD_INT_SIGNAL_MASK (0x1B7F410B | SDHCI_INT_DATA_AVAIL | SDHCI_INT_SPACE_AVAIL)
+/* Shipping R11P1 DMA interrupt mask; no unvalidated PIO ready IRQs. */
+#define SDHCI_SPRD_INT_SIGNAL_MASK 0x1B7F410B
 #define SDHCI_SPRD_REG_32_BUSY_POSI 0x250
 #define SDHCI_SPRD_BIT_OUTR_CLK_AUTO_EN BIT(25)
 #define SDHCI_SPRD_BIT_INNR_CLK_AUTO_EN BIT(24)
@@ -34,7 +34,7 @@ struct r11p1_host {
 	/* Metadata only: never log FIFO words or user block contents. */
 	u32 ext_csd_words, ext_csd_irqs, ext_csd_ready;
 	unsigned int ext_csd_logs;
-	bool trace_ext_csd;
+	bool trace_ext_csd, ext_csd_dma;
 };
 #define TO_SPRD_HOST(host) ((struct r11p1_host *)sdhci_pltfm_priv(sdhci_priv(host)))
 static inline u32 sdhci_sprd_readl(struct sdhci_host *host, int reg)
@@ -61,20 +61,28 @@ static inline void sdhci_sprd_writel(struct sdhci_host *host, u32 val, int reg)
 
 static inline void sdhci_sprd_writew(struct sdhci_host *host, u16 val, int reg)
 {
-	/* Shipping R11P1 uses 32-bit count at 0x00 from spec 4.00,
-	 * whereas generic SDHCI starts this at 4.10. Route its 16-bit
-	 * count write here and use a full 32-bit MMIO write in either path.
-	 * max_blk_count stays <= 65535, as in the shipping driver.
+	/* R11P1 uses the 0x00 32-bit counter starting at spec 4.00.
+	 * ADMA addresses live at 0x58, never in this count register.
+	 * Keep the obsolete 16-bit count zero, including the core's 4.10
+	 * explicit zero write, and always use a full-width count access.
 	 */
-	if (reg == SDHCI_BLOCK_COUNT && host->version >= SDHCI_SPEC_400) {
+	if (reg == SDHCI_BLOCK_COUNT && host->v4_mode &&
+	    host->version >= SDHCI_SPEC_400) {
+		writew_relaxed(0, host->ioaddr + SDHCI_BLOCK_COUNT);
 		if (host->version < SDHCI_SPEC_410)
 			writel_relaxed(val, host->ioaddr + SDHCI_32BIT_BLK_CNT);
 		return;
 	}
-	if (reg == SDHCI_32BIT_BLK_CNT && host->version >= SDHCI_SPEC_400) {
+	if (reg == SDHCI_32BIT_BLK_CNT && host->v4_mode &&
+	    host->version >= SDHCI_SPEC_400) {
 		writel_relaxed(val, host->ioaddr + reg);
 		return;
 	}
+	/* Bootloader may leave DMA64 or extended ADMA length enabled.
+	 * Our standard 8-byte ADMA32 descriptors require both disabled.
+	 */
+	if (reg == SDHCI_HOST_CONTROL2)
+		val &= ~(SDHCI_CTRL_64BIT_ADDR | SDHCI_CTRL_ADMA2_LEN_MODE);
 	writew_relaxed(val, host->ioaddr + reg);
 }
 
@@ -262,6 +270,7 @@ static void r11p1_request(struct mmc_host *mmc, struct mmc_request *mrq)
 		p->ext_csd_words = 0;
 		p->ext_csd_irqs = 0;
 		p->ext_csd_ready = 0;
+		p->ext_csd_dma = false;
 	}
 	sdhci_request(mmc, mrq);
 }
@@ -271,6 +280,7 @@ static u32 r11p1_irq(struct sdhci_host *host, u32 intmask)
 	struct r11p1_host *p = TO_SPRD_HOST(host);
 
 	if (p->trace_ext_csd && host->data) {
+		p->ext_csd_dma |= !!(host->flags & SDHCI_REQ_USE_DMA);
 		p->ext_csd_irqs |= intmask;
 		p->ext_csd_ready |= sdhci_readl(host, SDHCI_PRESENT_STATE);
 	}
@@ -286,6 +296,11 @@ static void r11p1_request_done(struct sdhci_host *host, struct mmc_request *mrq)
 		p->trace_ext_csd = false;
 		p->ext_csd_logs++;
 		dev_info(mmc_dev(host->mmc),
+			 "EXT_CSD DMA: used=%u mode=ADMA2-32 ctrl2=%04x adma_err=%02x desc=%u actual_clk=%u\n",
+			 p->ext_csd_dma, sdhci_readw(host, SDHCI_HOST_CONTROL2),
+			 sdhci_readb(host, SDHCI_ADMA_ERROR), host->desc_sz,
+			 host->mmc->actual_clock);
+		dev_info(mmc_dev(host->mmc),
 			 "CMD%u blksz=%u blocks=%u bytes=%u cmd_err=%d data_err=%d fifo32=%u irq_or=%08x present_or=%08x size=%04x count16=%04x count32=%08x trns=%04x ctrl=%02x\n",
 			 mrq->cmd->opcode, data->blksz, data->blocks,
 			 data->bytes_xfered, mrq->cmd->error, data->error,
@@ -298,7 +313,26 @@ static void r11p1_request_done(struct sdhci_host *host, struct mmc_request *mrq)
 	}
 	mmc_request_done(host->mmc, mrq);
 }
+/* Use standard DMA API addresses and coherent ADMA tables in the core.
+ * A 32-bit mask is an allocation/mapping constraint, not a physical-address
+ * assumption. Fail setup if this DMA aperture is unavailable.
+ */
+static int r11p1_dma_mask(struct sdhci_host *host)
+{
+	struct device *dev = mmc_dev(host->mmc);
+
+	/* Same persistent mask storage as sdhci-sprd; platforms without
+	 * an initialized dma_mask still need a valid pointer for the API.
+	 */
+	if (!dev->dma_mask) {
+		host->dma_mask = DMA_BIT_MASK(32);
+		dev->dma_mask = &host->dma_mask;
+	}
+	return dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+}
+
 static const struct sdhci_ops r11p1_ops = {
+	.set_dma_mask = r11p1_dma_mask,
 	.irq = r11p1_irq,
 	.request_done = r11p1_request_done,
 	.read_l = sdhci_sprd_readl,
@@ -320,8 +354,9 @@ static const struct sdhci_pltfm_data r11p1_data = {
 	.quirks = SDHCI_QUIRK_BROKEN_CARD_DETECTION |
 	SDHCI_QUIRK_FORCE_1_BIT_DATA |
 	SDHCI_QUIRK_DATA_TIMEOUT_USES_SDCLK |
-	SDHCI_QUIRK_BROKEN_DMA | SDHCI_QUIRK_BROKEN_ADMA,
-	.quirks2 = SDHCI_QUIRK2_USE_32BIT_BLK_CNT |
+	SDHCI_QUIRK_BROKEN_DMA | SDHCI_QUIRK_NO_ENDATTR_IN_NOPDESC,
+	.quirks2 = SDHCI_QUIRK2_NO_PIO | SDHCI_QUIRK2_BROKEN_64_BIT_DMA |
+	SDHCI_QUIRK2_USE_32BIT_BLK_CNT |
 	SDHCI_QUIRK2_PRESET_VALUE_BROKEN | SDHCI_QUIRK2_BROKEN_HS200,
 };
 static int r11p1_probe(struct platform_device *pdev)
@@ -330,10 +365,11 @@ static int r11p1_probe(struct platform_device *pdev)
 	struct sdhci_host *host;
 	struct r11p1_host *p;
 	int ret;
-	/* Shipping compatible alone never opts into this experimental PIO port. */
+	/* Retain the existing DT opt-in spelling for boot DT compatibility.
+	 * Transport is now DMA-only; the read-only/power policy is unchanged. */
 	if (!of_property_read_bool(dev->of_node, "sprd,diagnostic-pio-read-only") ||
 	!of_property_read_bool(dev->of_node, "sprd,preserve-boot-power"))
-		return dev_err_probe(dev, -EINVAL, "explicit PIO/power-preserve policy required\n");
+		return dev_err_probe(dev, -EINVAL, "explicit read-only/power-preserve policy required\n");
 	if (of_find_property(dev->of_node, "vmmc-supply", NULL) ||
 	of_find_property(dev->of_node, "vqmmc-supply", NULL) ||
 	of_find_property(dev->of_node, "pinctrl-0", NULL))
@@ -385,11 +421,20 @@ static int r11p1_probe(struct platform_device *pdev)
 	host->mmc_host_ops.start_signal_voltage_switch = r11p1_voltage;
 	sdhci_enable_v4_mode(host);
 	sdhci_read_caps(host);
+	/* enable_v4_mode() can return early when boot firmware left V4 set. */
+	sdhci_writew(host, sdhci_readw(host, SDHCI_HOST_CONTROL2),
+		     SDHCI_HOST_CONTROL2);
 	host->caps &= ~(SDHCI_CAN_DO_SDMA | SDHCI_CAN_DO_ADMA1 |
-	SDHCI_CAN_DO_ADMA2 | SDHCI_CAN_DO_HISPD |
+	SDHCI_CAN_DO_HISPD |
 	SDHCI_CAN_DO_8BIT | SDHCI_CAN_64BIT | SDHCI_CAN_64BIT_V4);
+	if (host->version < SDHCI_SPEC_400 ||
+	    !(host->caps & SDHCI_CAN_DO_ADMA2)) {
+		ret = -ENODEV;
+		dev_err(dev, "R11P1 requires spec4 ADMA2; no PIO fallback\n");
+		goto disable_mux;
+	}
 	host->caps1 = 0;
-	dev_warn(dev, "experimental R11P1 PIO RO: mux=%lu source=%lu max=%u; "
+	dev_warn(dev, "experimental R11P1 ADMA2-32 RO: mux=%lu source=%lu max=%u; "
 	"SC2730 vddemmccore and pinmux retained; no power recovery\n",
 	p->base_rate, clk_get_rate(p->source), host->mmc->f_max);
 	dev_info(dev, "version=%04x caps=%08x ctrl2=%04x reset=%02x busy=%08x power=%02x present=%08x\n",
@@ -399,7 +444,27 @@ static int r11p1_probe(struct platform_device *pdev)
 	sdhci_readl(host, SDHCI_SPRD_REG_32_BUSY_POSI),
 	sdhci_readb(host, SDHCI_POWER_CONTROL),
 	sdhci_readl(host, SDHCI_PRESENT_STATE));
-	ret = sdhci_add_host(host);
+	ret = sdhci_setup_host(host);
+	if (ret)
+		goto disable_mux;
+	/* Core may degrade to PIO on DMA mask/table allocation failure.
+	 * Check before __sdhci_add_host() starts enumeration.
+	 */
+	if (!(host->flags & SDHCI_USE_ADMA) ||
+	    (host->flags & (SDHCI_USE_SDMA | SDHCI_USE_64_BIT_DMA)) ||
+	    !host->adma_table ||
+	    !(sdhci_readw(host, SDHCI_HOST_CONTROL2) & SDHCI_CTRL_V4_MODE)) {
+		dev_err(dev, "ADMA2-32/V4 setup failed; no PIO fallback\n");
+		sdhci_cleanup_host(host);
+		ret = -EIO;
+		goto disable_mux;
+	}
+	dev_info(dev, "DMA ready: ADMA2-32 desc=%u ctrl2=%04x flags=%08x\n",
+		 host->desc_sz, sdhci_readw(host, SDHCI_HOST_CONTROL2),
+		 host->flags);
+	ret = __sdhci_add_host(host);
+	if (ret)
+		sdhci_cleanup_host(host);
 	if (!ret)
 		return 0;
 disable_mux:
@@ -429,5 +494,5 @@ static struct platform_driver r11p1_driver = {
 	.driver = { .name = "sdhci-sprd-r11p1-ro", .of_match_table = r11p1_match },
 };
 module_platform_driver(r11p1_driver);
-MODULE_DESCRIPTION("R11P1 experimental PIO read-only enumeration");
+MODULE_DESCRIPTION("R11P1 experimental ADMA2 read-only enumeration");
 MODULE_LICENSE("GPL");

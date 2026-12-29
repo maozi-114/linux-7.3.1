@@ -276,12 +276,6 @@ SECTIONS
 	__pi_init_idmap_pg_end = .;
 
 	.init.data : {
-#ifdef CONFIG_ARM64_RECOVERY_EMBEDDED_DTB
-		. = ALIGN(8);
-		__recovery_dtb_start = .;
-		KEEP(*(.init.recovery.dtb))
-		__recovery_dtb_end = .;
-#endif
 		INIT_DATA
 		INIT_SETUP(16)
 		INIT_CALLS
@@ -322,6 +316,15 @@ SECTIONS
 	_data = .;
 	_sdata = .;
 	RW_DATA(L1_CACHE_BYTES, PAGE_SIZE, THREAD_ALIGN)
+
+#ifdef CONFIG_ARM64_RECOVERY_EMBEDDED_DTB
+	/* OF property values/names and aliases point into the original FDT. */
+	.recovery.dtb : ALIGN(8) {
+		__recovery_dtb_start = .;
+		KEEP(*(.recovery.dtb))
+		__recovery_dtb_end = .;
+	}
+#endif
 
 	HYPERVISOR_DATA_SECTION
 
@@ -431,6 +434,7 @@ ASSERT(__recovery_dtb_end > __recovery_dtb_start, "Recovery DTB is empty")
 ASSERT(__recovery_dtb_end - __recovery_dtb_start <= SZ_2M,
        "Recovery DTB exceeds arm64 FDT limit")
 ASSERT(__recovery_dtb_end <= _edata, "Recovery DTB outside loaded Image")
+ASSERT(__recovery_dtb_start >= __init_end, "Recovery DTB overlaps freed init memory")
 #endif
 
 ASSERT(swapper_pg_dir - reserved_pg_dir == RESERVED_SWAPPER_OFFSET,
