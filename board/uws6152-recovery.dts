@@ -185,6 +185,8 @@
 		};
 		ph_15e: pstore@9efc0000 {
 			compatible = "ramoops";
+			/* Include real EMERG (3) and SHUTDOWN (4) dumps. */
+			max-reason = <4>;
 			reg = <0x00 0x9efc0000 0x00 0x40000>;
 			record-size = <0x8000>;
 			console-size = <0x8000>;

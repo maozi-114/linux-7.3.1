@@ -32,10 +32,13 @@ assert c['CONFIG_LSM'] == '"selinux"'
 assert c.get('CONFIG_SECURITY_SELINUX_BOOTPARAM', 'n') == 'n'
 assert {'enforcing=0', 'androidboot.selinux=permissive'} <= set(c['CONFIG_CMDLINE'].strip('"').split())
 assert c['CONFIG_WATCHDOG_OPEN_TIMEOUT'] == '0'
-assert c['CONFIG_PANIC_TIMEOUT'] == '5'
+assert c['CONFIG_PANIC_TIMEOUT'] == '0'
+assert c['CONFIG_LOCALVERSION'] == '"-logpersist-v1"'
+assert 'initcall_debug' not in c['CONFIG_CMDLINE'].strip('"').split()
+assert 'panic=0' in c['CONFIG_CMDLINE'].strip('"').split()
 assert c['CONFIG_ARM64_VA_BITS'] == '48'
 assert c['CONFIG_INITRAMFS_SOURCE'] == '""'
-print(f'PASS: {len(required)} required builtins; XZ; VA48; panic5; repository DTB')
+print(f'PASS: {len(required)} required builtins; XZ; VA48; panic0; repository DTB')
 if len(sys.argv) < 3:
     sys.exit(0)
 a = Path(sys.argv[2])
@@ -108,32 +111,18 @@ for key in ['__pi_early_map_kernel', '__pi_map_fdt', 'fixmap_remap_fdt',
             '__recovery_dtb_end', 'early_init_dt_scan']:
     assert key in nm, key
 assert nm['__recovery_dtb_start'] < nm['__recovery_dtb_end'] <= nm['_edata']
-# Stage markers: the diagnostic recovery fragment requests them, so a missing
-# symbol means Kconfig dropped the option and must fail the build.
-assert c.get('CONFIG_ARM64_RECOVERY_EARLY_TRACE') == 'y', \
-    'recovery fragment requests ARM64_RECOVERY_EARLY_TRACE=y'
-trace_enabled = True
-if trace_enabled:
-    assert 'recovery_early_trace' in nm, 'early trace helper missing'
-    # "E7REC001" magic as emitted by arch/arm64/kernel/head.S (movz/movk x15).
-    magic = bytes.fromhex('afe886d24faaa8f26f08c6f20f26e6f2')
-    assert b.count(magic) == 1, 'early trace magic sequence count'
-    # 0x43474244 "DBGC" persistent_ram_buffer signature (w13 and w11 forms).
-    for sig in ('8d488852ed68a872', '8b488852eb68a872'):
-        assert bytes.fromhex(sig) in b, sig
-    # Stage call sites: mov w9,#N immediately followed by a bl.
-    for stage, mov in ((1, 0x52800029), (2, 0x52800049), (3, 0x52800069),
-                       (4, 0x52800089)):
-        needle = struct.pack('<I', mov)
-        found = False
-        pos = b.find(needle)
-        while pos >= 0:
-            word = struct.unpack_from('<I', b, pos + 4)[0]
-            if word & 0xFC000000 == 0x94000000:
-                found = True
-                break
-            pos = b.find(needle, pos + 1)
-        assert found, f'no bl call site for early trace stage {stage}'
+# Raw early trace must stay off: it overwrites the standard pmsg zone.
+assert c.get('CONFIG_ARM64_RECOVERY_EARLY_TRACE', 'n') == 'n'
+trace_enabled = False
+assert 'recovery_early_trace' not in nm
+assert bytes.fromhex('afe886d24faaa8f26f08c6f20f26e6f2') not in b
+assert b'logpersist-v1: stage=loader-fdt-ready' in b
+assert b'-logpersist-v1' in b
+assert b'ignore_loglevel initcall_debug' not in b
+p = '/reserved-memory/pstore@9efc0000'
+for prop, value in [('reg', '0 9efc0000 0 40000'), ('record-size', '8000'),
+                    ('console-size', '8000'), ('pmsg-size', '8000'), ('max-reason', '4')]:
+    assert dtget(p, prop) == value, prop
 # Verify the actual linked DMA transport and diagnostic messages, not old PIO text.
 for key in ['r11p1_dma_mask', 'sdhci_prepare_dma', 'sdhci_setup_host', '__sdhci_add_host']:
     assert key in nm, key
