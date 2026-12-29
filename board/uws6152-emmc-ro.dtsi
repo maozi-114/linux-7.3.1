@@ -47,12 +47,12 @@
   disable-wp;
   /* voltage-ranges describes shipping VCC OCR only, does not set a rail. */
   voltage-ranges = <3000 3000>;
-  sprd,diagnostic-pio-read-only;
+  sprd,legacy-mmc-rw;
   sprd,preserve-boot-power;
   /* Shipping vmmc=<0x2b> is SC2730 LDO_VDDEMMCCORE.
    * Omitted deliberately until actual ADI/regulator integration is reviewed.
    * Shipping node has no pinctrl or resets property; retain pad/gates state.
-   * No cap-mmc-hw-reset, HS/DDR capabilities, DMA or CQE.
+   * No cap-mmc-hw-reset, HS/DDR capabilities or CQE; ADMA32 is host-enforced.
    */
  };
 };

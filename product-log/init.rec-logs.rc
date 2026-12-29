@@ -1,0 +1,12 @@
+# Imported unconditionally from root /init.rc, before hardware/vendor imports.
+# /dev is already tmpfs; start before /tmp or vendor become available.
+on early-init
+    start rec-logd
+
+service rec-logd /sbin/rec-logd
+    class core
+    user root
+    group root
+    disabled
+    oneshot
+    seclabel u:r:recovery:s0

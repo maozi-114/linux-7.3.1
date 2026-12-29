@@ -1,0 +1,37 @@
+{
+  "original_entries": 3531,
+  "new_entries": 3534,
+  "changed_original_entries": [
+    "init.rc",
+    "etc/recovery.fstab"
+  ],
+  "added_entries": [
+    "init.rec-logs.rc",
+    "sbin/rec-logd",
+    "sbin/rec-log-check.sh"
+  ],
+  "fstab_rows_disabled": 1,
+  "unchanged_entries_verified": 3529,
+  "files": {
+    "backup/ramdisk.original.cpio": {
+      "size": 55149568,
+      "sha256": "5ef432c9b50b3ee17d702d6304b2058e4404a6f8bc521f7abd00ca90f21f2f4f"
+    },
+    "backup/ramdisk.cpio.lz4": {
+      "size": 20856557,
+      "sha256": "a613b00f10147bb5747dfad0d5eed033424af88cae280fa398b6c81ce93b80cb"
+    },
+    "rec-logd": {
+      "size": 521512,
+      "sha256": "9eee2a5e6f636f6b351f12449d98df80ddd58c698c3301ce3160f9b10bca81f6"
+    },
+    "ramdisk.product-logs.cpio": {
+      "size": 55672320,
+      "sha256": "d0bbb306d385f2df7c7c189348de04b4968b31f3a40c0cf0d21f12259ca6c6af"
+    },
+    "ramdisk.product-logs.cpio.xz": {
+      "size": 11774744,
+      "sha256": "8a04989d38ec5640030d5d624f0528bc4fbdec6497d375e4d983b1f9bae31fec"
+    }
+  }
+}

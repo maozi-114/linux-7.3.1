@@ -22,7 +22,7 @@ SPRD_WATCHDOG WATCHDOG_HANDLE_BOOT_ENABLED WATCHDOG_SYSFS
 BLOCK MMC MMC_BLOCK MMC_SDHCI MMC_SDHCI_PLTFM MMC_SDHCI_IO_ACCESSORS
 MMC_SDHCI_SPRD_R11P1_RO EFI_PARTITION REGULATOR
 SECURITY AUDIT INET SECURITY_NETWORK SECURITY_SELINUX SECURITY_SELINUX_DEVELOP
-FS_POSIX_ACL TMPFS_POSIX_ACL TMPFS_XATTR UNIX98_PTYS NETWORK_SECMARK'''.split()
+FS_POSIX_ACL TMPFS_POSIX_ACL TMPFS_XATTR UNIX98_PTYS NETWORK_SECMARK EXT4_FS JBD2 CRC16 FS_IOMAP'''.split()
 missing = [(k, c.get('CONFIG_' + k)) for k in required if c.get('CONFIG_' + k) != 'y']
 assert not missing, missing
 for key in 'SCSI DRM FB USB_SUPPORT MODULES EFI ACPI RANDOMIZE_BASE MMC_CQHCI MMC_HSQ PM MMC_SDHCI_SPRD'.split():
@@ -68,8 +68,11 @@ assert dtget(e, 'status', 's') == 'okay'
 assert dtget(e, 'bus-width') == '1'
 assert dtget(e, 'max-frequency') == '17d7840'
 assert dtget(e, 'clock-names', 's') == 'sdio_clk sdio_clk_source sdio_ahb_enable'
-for prop in ['sprd,diagnostic-pio-read-only', 'sprd,preserve-boot-power', 'non-removable', 'no-sd', 'no-sdio']:
+for prop in ['sprd,legacy-mmc-rw', 'sprd,preserve-boot-power', 'non-removable', 'no-sd', 'no-sdio']:
     dtget(e, prop)
+props = subprocess.check_output(['fdtget', '-p', str(a / 'uws6152-recovery.dtb'), e], text=True).split()
+assert 'sprd,diagnostic-pio-read-only' not in props
+assert not set(props) & {'mmc-hs200-1_8v', 'mmc-hs400-1_8v', 'cap-mmc-highspeed', 'vmmc-supply', 'vqmmc-supply', 'pinctrl-0'}
 ec = dtget(e, 'clocks').split()
 assert ec == [dtget('/soc/clock-controller@20200000', 'phandle'), '14',
               dtget('/soc/pll1', 'phandle'), '0',
@@ -99,7 +102,7 @@ assert nm['__init_end'] <= nm['__recovery_dtb_start'], \
 assert image_size == nm['_end'] - base
 # libfdt.h implements fdt_setprop() as a static inline wrapper around
 # fdt_setprop_namelen(); only the out-of-line implementation must be linked.
-for key in ['fdt_open_into', 'fdt_setprop_namelen', 'fdt_pack', 'r11p1_probe', 'mmc_init_card']:
+for key in ['fdt_open_into', 'fdt_setprop_namelen', 'fdt_pack', 'r11p1_probe', 'mmc_init_card', 'ext4_fill_super', 'jbd2_journal_init_inode']:
     assert key in nm, key
 # Early-boot path: the loader FDT is the only FDT mapped by the initial
 # idmap/__pi_early_map_kernel(); the embedded blob is picked up later in
@@ -126,10 +129,13 @@ for prop, value in [('reg', '0 9efc0000 0 40000'), ('record-size', '8000'),
 # Verify the actual linked DMA transport and diagnostic messages, not old PIO text.
 for key in ['r11p1_dma_mask', 'sdhci_prepare_dma', 'sdhci_setup_host', '__sdhci_add_host']:
     assert key in nm, key
-for marker in [b'experimental R11P1 ADMA2-32 RO:', b'DMA ready: ADMA2-32',
+for marker in [b'experimental R11P1 ADMA2-32 %s:', b'DMA ready: ADMA2-32',
                b'EXT_CSD DMA: used=%u mode=ADMA2-32',
                b'ADMA2-32/V4 setup failed; no PIO fallback']:
     assert marker in b, marker
+assert b'legacy RW' in b
+assert b'diagnostic RO' in b
+assert b'R11P1 diagnostic rejected CMD%u' in b
 assert b'experimental R11P1 PIO RO:' not in b
 assert b'enforcing=0 androidboot.selinux=permissive' in b
 print('trace markers:', trace_enabled)
@@ -139,7 +145,7 @@ report = dict(raw_Image_bytes=len(b), image_size=image_size, text_offset=offset,
               init_end_offset=nm['__init_end'] - base,
               edata_offset=nm['_edata'] - base,
               dtb_survives_free_initmem=nm['__init_end'] <= nm['__recovery_dtb_start'],
-              emmc_transport='ADMA2-32 read-only; no PIO fallback',
+              emmc_transport='ADMA2-32 normal legacy MMC RW; no PIO fallback',
               early_trace=trace_enabled,
               early_trace_symbol=nm.get('recovery_early_trace'),
               source_commit=(a / 'source-commit.txt').read_text().strip())

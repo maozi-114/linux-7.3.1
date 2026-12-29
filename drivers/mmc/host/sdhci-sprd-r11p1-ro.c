@@ -2,7 +2,8 @@
 /* R11P1 first enumeration diagnostic. Derived from sdhci-sprd.c
  * Copyright (C) 2018 Spreadtrum, Inc.
  * Original author: Chunyan Zhang <chunyan.zhang@unisoc.com>
- * ADMA2 reads only; no tuning, supply/pin reprogramming or media writes.
+ * ADMA32 legacy transfer; DT selects diagnostic RO or normal MMC RW.
+ * No tuning or supply/pin reprogramming.
  */
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
@@ -35,6 +36,7 @@ struct r11p1_host {
 	u32 ext_csd_words, ext_csd_irqs, ext_csd_ready;
 	unsigned int ext_csd_logs;
 	bool trace_ext_csd, ext_csd_dma;
+	bool normal_rw;
 };
 #define TO_SPRD_HOST(host) ((struct r11p1_host *)sdhci_pltfm_priv(sdhci_priv(host)))
 static inline u32 sdhci_sprd_readl(struct sdhci_host *host, int reg)
@@ -179,7 +181,9 @@ static unsigned int r11p1_min_clock(struct sdhci_host *host)
 }
 static unsigned int r11p1_ro(struct sdhci_host *host)
 {
-	return 1;
+	/* This board has disable-wp; no physical WP switch is wired.
+	 * Normal mode removes only the diagnostic software RO policy. */
+	return !TO_SPRD_HOST(host)->normal_rw;
 }
 static void r11p1_power(struct sdhci_host *host, unsigned char mode,
 	unsigned short vdd)
@@ -248,10 +252,11 @@ static bool r11p1_command_allowed(struct mmc_command *cmd)
 }
 static void r11p1_request(struct mmc_host *mmc, struct mmc_request *mrq)
 {
-	if ((mrq->data && (mrq->data->flags & MMC_DATA_WRITE)) ||
+	if (!TO_SPRD_HOST((struct sdhci_host *)mmc_priv(mmc))->normal_rw &&
+	    ((mrq->data && (mrq->data->flags & MMC_DATA_WRITE)) ||
 	!r11p1_command_allowed(mrq->cmd) ||
 	!r11p1_command_allowed(mrq->sbc) ||
-	!r11p1_command_allowed(mrq->stop)) {
+	!r11p1_command_allowed(mrq->stop))) {
 		dev_warn_ratelimited(mmc_dev(mmc), "R11P1 diagnostic rejected CMD%u arg=%08x\n",
 	mrq->cmd->opcode, mrq->cmd->arg);
 		mrq->cmd->error = -EROFS;
@@ -365,11 +370,14 @@ static int r11p1_probe(struct platform_device *pdev)
 	struct sdhci_host *host;
 	struct r11p1_host *p;
 	int ret;
-	/* Retain the existing DT opt-in spelling for boot DT compatibility.
-	 * Transport is now DMA-only; the read-only/power policy is unchanged. */
-	if (!of_property_read_bool(dev->of_node, "sprd,diagnostic-pio-read-only") ||
-	!of_property_read_bool(dev->of_node, "sprd,preserve-boot-power"))
-		return dev_err_probe(dev, -EINVAL, "explicit read-only/power-preserve policy required\n");
+	bool normal_rw = of_property_read_bool(dev->of_node, "sprd,legacy-mmc-rw");
+	bool diagnostic_ro = of_property_read_bool(dev->of_node,
+						 "sprd,diagnostic-pio-read-only");
+
+	if (normal_rw == diagnostic_ro ||
+	    !of_property_read_bool(dev->of_node, "sprd,preserve-boot-power"))
+		return dev_err_probe(dev, -EINVAL,
+			"select exactly one legacy RW/diagnostic RO mode and preserve power\n");
 	if (of_find_property(dev->of_node, "vmmc-supply", NULL) ||
 	of_find_property(dev->of_node, "vqmmc-supply", NULL) ||
 	of_find_property(dev->of_node, "pinctrl-0", NULL))
@@ -378,6 +386,7 @@ static int r11p1_probe(struct platform_device *pdev)
 	if (IS_ERR(host))
 		return PTR_ERR(host);
 	p = TO_SPRD_HOST(host);
+	p->normal_rw = normal_rw;
 	p->mux = devm_clk_get(dev, "sdio_clk");
 	if (IS_ERR(p->mux)) {
 		ret = PTR_ERR(p->mux);
@@ -434,8 +443,9 @@ static int r11p1_probe(struct platform_device *pdev)
 		goto disable_mux;
 	}
 	host->caps1 = 0;
-	dev_warn(dev, "experimental R11P1 ADMA2-32 RO: mux=%lu source=%lu max=%u; "
+	dev_warn(dev, "experimental R11P1 ADMA2-32 %s: mux=%lu source=%lu max=%u; "
 	"SC2730 vddemmccore and pinmux retained; no power recovery\n",
+	normal_rw ? "legacy RW" : "diagnostic RO",
 	p->base_rate, clk_get_rate(p->source), host->mmc->f_max);
 	dev_info(dev, "version=%04x caps=%08x ctrl2=%04x reset=%02x busy=%08x power=%02x present=%08x\n",
 	sdhci_readw(host, SDHCI_HOST_VERSION), host->caps,
@@ -494,5 +504,5 @@ static struct platform_driver r11p1_driver = {
 	.driver = { .name = "sdhci-sprd-r11p1-ro", .of_match_table = r11p1_match },
 };
 module_platform_driver(r11p1_driver);
-MODULE_DESCRIPTION("R11P1 experimental ADMA2 read-only enumeration");
+MODULE_DESCRIPTION("R11P1 experimental ADMA32 legacy MMC");
 MODULE_LICENSE("GPL");

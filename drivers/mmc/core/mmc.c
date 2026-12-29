@@ -730,7 +730,10 @@ static int mmc_read_ext_csd(struct mmc_card *card)
 	}
 
 	err = mmc_decode_ext_csd(card, ext_csd);
-	if (mmc_r11p1_diagnostic(card->host))
+	if (mmc_r11p1_diagnostic(card->host) ||
+	    (IS_ENABLED(CONFIG_MMC_SDHCI_SPRD_R11P1_RO) &&
+	     of_device_is_compatible(card->host->parent->of_node, "sprd,sdhc-r11p1") &&
+	     of_property_read_bool(card->host->parent->of_node, "sprd,legacy-mmc-rw")))
 		pr_info_ratelimited("%s: EXT_CSD decode=%d REV=%02x STRUCTURE=%02x SEC_COUNT[212:215]=%02x %02x %02x %02x sectors=%u\n",
 			mmc_hostname(card->host), err, ext_csd[EXT_CSD_REV],
 			ext_csd[EXT_CSD_STRUCTURE], ext_csd[EXT_CSD_SEC_CNT],
