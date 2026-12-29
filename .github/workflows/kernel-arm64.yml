@@ -1,0 +1,61 @@
+name: ARM64 kernel
+on:
+  push:
+    branches: [android-work]
+  workflow_dispatch:
+    inputs:
+      benchmark:
+        description: Cold then warm build with an isolated cache
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: kernel-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      BENCHMARK: ${{ inputs.benchmark || false }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y clang lld llvm make flex bison bc libssl-dev libelf-dev ccache
+      - name: Identify toolchain
+        id: toolchain
+        run: |
+          echo "hash=$(clang --version | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - name: Restore compiler cache
+        if: ${{ !inputs.benchmark }}
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: arm64-v1-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            arm64-v1-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-
+      - name: Build
+        run: bash ci/build.sh
+      - name: Save compiler cache
+        if: ${{ !cancelled() && !inputs.benchmark && steps.cache.outcome == 'success' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Upload Image and measurements
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-${{ github.sha }}-${{ github.run_attempt }}
+          path: dsh-out/
+          retention-days: 7
+      - name: Summary
+        if: always()
+        run: |
+          cat dsh-out/timing.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+          cat dsh-out/ccache-*.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
