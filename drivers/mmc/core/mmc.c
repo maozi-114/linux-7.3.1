@@ -688,6 +688,14 @@ out:
 	return err;
 }
 
+static bool mmc_r11p1_diagnostic(struct mmc_host *host)
+{
+	return IS_ENABLED(CONFIG_MMC_SDHCI_SPRD_R11P1_RO) &&
+		of_device_is_compatible(host->parent->of_node, "sprd,sdhc-r11p1") &&
+		of_property_read_bool(host->parent->of_node,
+				      "sprd,diagnostic-pio-read-only");
+}
+
 static int mmc_read_ext_csd(struct mmc_card *card)
 {
 	u8 *ext_csd;
@@ -722,6 +730,12 @@ static int mmc_read_ext_csd(struct mmc_card *card)
 	}
 
 	err = mmc_decode_ext_csd(card, ext_csd);
+	if (mmc_r11p1_diagnostic(card->host))
+		pr_info_ratelimited("%s: EXT_CSD decode=%d REV=%02x STRUCTURE=%02x SEC_COUNT[212:215]=%02x %02x %02x %02x sectors=%u\n",
+			mmc_hostname(card->host), err, ext_csd[EXT_CSD_REV],
+			ext_csd[EXT_CSD_STRUCTURE], ext_csd[EXT_CSD_SEC_CNT],
+			ext_csd[EXT_CSD_SEC_CNT + 1], ext_csd[EXT_CSD_SEC_CNT + 2],
+			ext_csd[EXT_CSD_SEC_CNT + 3], card->ext_csd.sectors);
 	kfree(ext_csd);
 	return err;
 }
@@ -1763,10 +1777,15 @@ static int mmc_init_card(struct mmc_host *host, u32 ocr,
 	/* Keep the ordinary legacy initialization and its final state setup.
 	 * Only suppress optional EXT_CSD configuration in this PIO diagnostic.
 	 */
-	diagnostic_ro = IS_ENABLED(CONFIG_MMC_SDHCI_SPRD_R11P1_RO) &&
-		of_device_is_compatible(host->parent->of_node, "sprd,sdhc-r11p1") &&
-		of_property_read_bool(host->parent->of_node,
-				      "sprd,diagnostic-pio-read-only");
+	diagnostic_ro = mmc_r11p1_diagnostic(host);
+	if (diagnostic_ro)
+		pr_info_ratelimited("%s: CID=%08x %08x %08x %08x CSD=%08x %08x %08x %08x OCR=%08x mmca_vsn=%u csd_capacity=%llu read_blkbits=%u blockaddr=%u sectors=%u\n",
+			mmc_hostname(host), card->raw_cid[0], card->raw_cid[1],
+			card->raw_cid[2], card->raw_cid[3], card->raw_csd[0],
+			card->raw_csd[1], card->raw_csd[2], card->raw_csd[3],
+			rocr, card->csd.mmca_vsn, (unsigned long long)card->csd.capacity,
+			card->csd.read_blkbits, !!mmc_card_blockaddr(card),
+			card->ext_csd.sectors);
 	if (diagnostic_ro &&
 	    (card->ext_csd.part_config & EXT_CSD_PART_CONFIG_ACC_MASK)) {
 		err = -EROFS;

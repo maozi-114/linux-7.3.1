@@ -20,12 +20,17 @@ FUTEX EPOLL CC_OPTIMIZE_FOR_SIZE CMDLINE_FROM_BOOTLOADER SPI SPI_SPRD_ADI
 HWSPINLOCK HWSPINLOCK_SPRD MISC_FILESYSTEMS WATCHDOG WATCHDOG_CORE
 SPRD_WATCHDOG WATCHDOG_HANDLE_BOOT_ENABLED WATCHDOG_SYSFS
 BLOCK MMC MMC_BLOCK MMC_SDHCI MMC_SDHCI_PLTFM MMC_SDHCI_IO_ACCESSORS
-MMC_SDHCI_SPRD_R11P1_RO EFI_PARTITION REGULATOR'''.split()
+MMC_SDHCI_SPRD_R11P1_RO EFI_PARTITION REGULATOR
+SECURITY AUDIT INET SECURITY_NETWORK SECURITY_SELINUX SECURITY_SELINUX_DEVELOP
+FS_POSIX_ACL TMPFS_POSIX_ACL TMPFS_XATTR UNIX98_PTYS NETWORK_SECMARK'''.split()
 missing = [(k, c.get('CONFIG_' + k)) for k in required if c.get('CONFIG_' + k) != 'y']
 assert not missing, missing
 for key in 'SCSI DRM FB USB_SUPPORT MODULES EFI ACPI RANDOMIZE_BASE MMC_CQHCI MMC_HSQ PM MMC_SDHCI_SPRD'.split():
     assert c.get('CONFIG_' + key, 'n') == 'n', key
 assert c['CONFIG_ARM64_RECOVERY_DTB_PATH'] == '"board/uws6152-recovery.dtb"'
+assert c['CONFIG_LSM'] == '"selinux"'
+assert c.get('CONFIG_SECURITY_SELINUX_BOOTPARAM', 'n') == 'n'
+assert {'enforcing=0', 'androidboot.selinux=permissive'} <= set(c['CONFIG_CMDLINE'].strip('"').split())
 assert c['CONFIG_WATCHDOG_OPEN_TIMEOUT'] == '0'
 assert c['CONFIG_PANIC_TIMEOUT'] == '5'
 assert c['CONFIG_ARM64_VA_BITS'] == '48'
@@ -95,7 +100,8 @@ for key in ['fdt_open_into', 'fdt_setprop_namelen', 'fdt_pack', 'r11p1_probe', '
 # setup_machine_fdt() through the normal FIX_FDT fixmap path.
 for key in ['__pi_early_map_kernel', '__pi_map_fdt', 'fixmap_remap_fdt',
             'early_fixmap_init', '__set_fixmap', '__fdt_pointer',
-            'recovery_loader_fdt', '__recovery_dtb_start',
+            'recovery_loader_fdt', 'selinux_init', 'init_sel_fs',
+            'selinux_null', '__recovery_dtb_start',
             '__recovery_dtb_end', 'early_init_dt_scan']:
     assert key in nm, key
 assert nm['__recovery_dtb_start'] < nm['__recovery_dtb_end'] <= nm['_edata']
@@ -125,6 +131,7 @@ if trace_enabled:
                 break
             pos = b.find(needle, pos + 1)
         assert found, f'no bl call site for early trace stage {stage}'
+assert b'enforcing=0 androidboot.selinux=permissive' in b
 print('trace markers:', trace_enabled)
 report = dict(raw_Image_bytes=len(b), image_size=image_size, text_offset=offset,
               flags=flags, dtb_start_offset=start, dtb_end_offset=end,

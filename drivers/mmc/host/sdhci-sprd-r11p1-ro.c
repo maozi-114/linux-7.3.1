@@ -31,6 +31,10 @@
 struct r11p1_host {
 	struct clk *mux, *source, *enable;
 	unsigned long base_rate;
+	/* Metadata only: never log FIFO words or user block contents. */
+	u32 ext_csd_words, ext_csd_irqs, ext_csd_ready;
+	unsigned int ext_csd_logs;
+	bool trace_ext_csd;
 };
 #define TO_SPRD_HOST(host) ((struct r11p1_host *)sdhci_pltfm_priv(sdhci_priv(host)))
 static inline u32 sdhci_sprd_readl(struct sdhci_host *host, int reg)
@@ -38,6 +42,8 @@ static inline u32 sdhci_sprd_readl(struct sdhci_host *host, int reg)
 	if (unlikely(reg == SDHCI_MAX_CURRENT))
 		return SDHCI_SPRD_MAX_CUR;
 
+	if (reg == SDHCI_BUFFER && TO_SPRD_HOST(host)->trace_ext_csd)
+		TO_SPRD_HOST(host)->ext_csd_words++;
 	return readl_relaxed(host->ioaddr + reg);
 }
 
@@ -248,9 +254,53 @@ static void r11p1_request(struct mmc_host *mmc, struct mmc_request *mrq)
 		mmc_request_done(mmc, mrq);
 		return;
 	}
+	if (mrq->cmd->opcode == MMC_SEND_EXT_CSD && mrq->data) {
+		struct sdhci_host *host = mmc_priv(mmc);
+		struct r11p1_host *p = TO_SPRD_HOST(host);
+
+		p->trace_ext_csd = p->ext_csd_logs < 4;
+		p->ext_csd_words = 0;
+		p->ext_csd_irqs = 0;
+		p->ext_csd_ready = 0;
+	}
 	sdhci_request(mmc, mrq);
 }
+/* Observe the original IRQ mask before generic SDHCI acknowledges it. */
+static u32 r11p1_irq(struct sdhci_host *host, u32 intmask)
+{
+	struct r11p1_host *p = TO_SPRD_HOST(host);
+
+	if (p->trace_ext_csd && host->data) {
+		p->ext_csd_irqs |= intmask;
+		p->ext_csd_ready |= sdhci_readl(host, SDHCI_PRESENT_STATE);
+	}
+	return intmask;
+}
+
+static void r11p1_request_done(struct sdhci_host *host, struct mmc_request *mrq)
+{
+	struct r11p1_host *p = TO_SPRD_HOST(host);
+	struct mmc_data *data = mrq->data;
+
+	if (mrq->cmd->opcode == MMC_SEND_EXT_CSD && data && p->trace_ext_csd) {
+		p->trace_ext_csd = false;
+		p->ext_csd_logs++;
+		dev_info(mmc_dev(host->mmc),
+			 "CMD%u blksz=%u blocks=%u bytes=%u cmd_err=%d data_err=%d fifo32=%u irq_or=%08x present_or=%08x size=%04x count16=%04x count32=%08x trns=%04x ctrl=%02x\n",
+			 mrq->cmd->opcode, data->blksz, data->blocks,
+			 data->bytes_xfered, mrq->cmd->error, data->error,
+			 p->ext_csd_words, p->ext_csd_irqs, p->ext_csd_ready,
+			 sdhci_readw(host, SDHCI_BLOCK_SIZE),
+			 sdhci_readw(host, SDHCI_BLOCK_COUNT),
+			 sdhci_readl(host, SDHCI_32BIT_BLK_CNT),
+			 sdhci_readw(host, SDHCI_TRANSFER_MODE),
+			 sdhci_readb(host, SDHCI_HOST_CONTROL));
+	}
+	mmc_request_done(host->mmc, mrq);
+}
 static const struct sdhci_ops r11p1_ops = {
+	.irq = r11p1_irq,
+	.request_done = r11p1_request_done,
 	.read_l = sdhci_sprd_readl,
 	.write_l = sdhci_sprd_writel,
 	.write_w = sdhci_sprd_writew,
