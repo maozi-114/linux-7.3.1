@@ -22,16 +22,16 @@
       "sha256": "a613b00f10147bb5747dfad0d5eed033424af88cae280fa398b6c81ce93b80cb"
     },
     "rec-logd": {
-      "size": 521512,
-      "sha256": "9eee2a5e6f636f6b351f12449d98df80ddd58c698c3301ce3160f9b10bca81f6"
+      "size": 508240,
+      "sha256": "a1de12437d607b6708fddd636c837b66a85c8ca236b3e9149ad12a96d5182206"
     },
     "ramdisk.product-logs.cpio": {
-      "size": 55672320,
-      "sha256": "d0bbb306d385f2df7c7c189348de04b4968b31f3a40c0cf0d21f12259ca6c6af"
+      "size": 55659008,
+      "sha256": "8a746e567ea8a39a5d0cfccfbaca07200193e51cac40497f8763df02bc926cd9"
     },
     "ramdisk.product-logs.cpio.xz": {
-      "size": 11774744,
-      "sha256": "8a04989d38ec5640030d5d624f0528bc4fbdec6497d375e4d983b1f9bae31fec"
+      "size": 11770572,
+      "sha256": "417508b89a111d512a9f28e43fe2903ec17bf5d1278eb86eace52b06db8451aa"
     }
   }
 }

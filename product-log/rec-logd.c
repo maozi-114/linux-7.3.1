@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only
  * Standalone early recovery logger. No Android/vendor/shared-library dependency.
- * Only the verified existing p38 ext4 is mounted; no formatting or raw writes.
+ * Only verified p38 is used as raw text; no filesystem mount or formatting.
  */
 #define _GNU_SOURCE
 #include <sys/types.h>
@@ -20,6 +20,8 @@
 #include <string.h>
 #include <time.h>
 #include <poll.h>
+#include <sys/ioctl.h>
+#include <linux/fs.h>
 #include <sys/wait.h>
 
 #define RAM "/dev/rec-log-ram"
@@ -30,7 +32,7 @@ static char dest[512]=RAM;
 static int persistent, attempts;
 static volatile sig_atomic_t stop;
 static int heartbeat=-1;
-static const unsigned char expected_uuid[16]={0x5b,0x07,0xc6,0x75,0x97,0x84,0x5e,0xa4,0xb8,0x8b,0x5c,0x7c,0xff,0x9b,0x14,0x2c};
+
 static const char *reason="waiting for verified p38";
 static void stopped(int sig) { (void)sig; stop=1; }
 static int write_all(int fd,const void *buf,size_t n) {
@@ -64,7 +66,7 @@ static int append(const char *name,const void *buf,size_t n) {
 static void status(void) {
  char b[2048],u[128]="unknown",path[768];struct utsname v;uname(&v);text("/proc/uptime",u,sizeof(u));
  int n=snprintf(b,sizeof(b),"mode=%s\nreason=%s\nkernel=%s %s\nuptime=%s\nidentity_attempts=%d\n",
- persistent?"p38-ext4":"RAM-only",reason,v.release,v.version,u,attempts);
+ persistent?"p38-raw":"RAM-only",reason,v.release,v.version,u,attempts);
  snprintf(path,sizeof(path),"%s/status.txt",RAM);file_write(path,b,(size_t)n);
  if(persistent){snprintf(path,sizeof(path),"%s/status.txt",dest);file_write(path,b,(size_t)n);}
 }
@@ -89,7 +91,7 @@ static int already_mounted(dev_t dev) {
 }
 /* These checks run before mount(2), which may replay the ext4 journal. */
 static int identity(dev_t *dev, int require_unmounted) {
- char b[4096];struct stat node;unsigned char sb[1024];struct utsname v;uname(&v);
+ char b[4096];struct stat node;struct utsname v;uname(&v);
  if(strncmp(v.release,"7.3",3)){reason="kernel is not requested 7.3 candidate; RAM only";return -1;}
  if(!equals("/sys/class/block/mmcblk0/size","122142720")){reason="mmcblk0 capacity absent/zero/mismatch";return -1;}
  if(!equals("/sys/class/block/mmcblk0/device/cid","13014e53304a394e3810168b749dc600")){reason="CID absent/mismatch";return -1;}
@@ -104,38 +106,13 @@ static int identity(dev_t *dev, int require_unmounted) {
  *dev=node.st_rdev;
  if(require_unmounted && already_mounted(*dev)!=0){reason="p38 already mounted or mountinfo unreadable";return -1;}
  int fd=open(NODE,O_RDONLY|O_CLOEXEC|O_NOFOLLOW);if(fd<0){reason="p38 read open failed";return -1;}
- ssize_t n=pread(fd,sb,sizeof(sb),1024);close(fd);
- if(n!=sizeof(sb)||sb[56]!=0x53||sb[57]!=0xef||memcmp(sb+104,expected_uuid,16)||memcmp(sb+120,"product\0",8)){
-  reason="ext4 magic/UUID/label read or identity mismatch";return -1;
- }
+ uint64_t bytes=0;unsigned char sample[4096];
+ if(ioctl(fd,BLKGETSIZE64,&bytes)||bytes!=104857600||pread(fd,sample,sizeof(sample),0)!=sizeof(sample)){close(fd);reason="p38 size/read chain verification failed";return -1;}
+ close(fd);
  if(!equals("/sys/class/block/mmcblk0/ro","0")||!equals("/sys/class/block/mmcblk0p38/ro","0")){
   reason="MMC is read-only; no setrw override";return -1;
  }
  return 0;
-}
-static int enter_persistent(void) {
- dev_t dev;struct stat st;char boot[80],path[768];
- attempts++;if(identity(&dev,1))return -1;
- if(lstat(ROOT,&st)){if(errno!=ENOENT||mkdir(ROOT,0700)){reason="cannot create /rec-logs";return -1;}}
- else if(!S_ISDIR(st.st_mode)){reason="/rec-logs is not a directory";return -1;}
- if(mount(NODE,ROOT,"ext4",MS_NOSUID|MS_NODEV|MS_NOEXEC|MS_NOATIME,"errors=remount-ro,commit=5")){
-  reason="verified p38 ext4 mount failed";return -1;
- }
- if(stat(ROOT,&st)||st.st_dev!=dev){umount(ROOT);reason="mounted device ID mismatch";return -1;}
- struct statvfs fs;if(statvfs(ROOT,&fs)||fs.f_bavail*fs.f_frsize<16*1024*1024){
-  umount(ROOT);reason="less than 16 MiB free; retaining RAM only";return -1;
- }
- if(text("/proc/sys/kernel/random/boot_id",boot,sizeof(boot))){umount(ROOT);reason="boot ID unavailable";return -1;}
- for(char *p=boot;*p;p++)if(!((*p>='0'&&*p<='9')||(*p>='a'&&*p<='f')||*p=='-')){umount(ROOT);reason="invalid boot ID";return -1;}
- snprintf(dest,sizeof(dest),"%s/boot-%s",ROOT,boot);
- /* Never follow an old directory or replace any original filesystem file. */
- if(mkdir(dest,0700)){strcpy(dest,RAM);umount(ROOT);reason="boot directory exists/create failed";return -1;}
- const char *names[]={"initial-dmesg.txt","dmesg.log.1","dmesg.log","kernel-version.txt","identity-before-mount.txt"};
- for(size_t i=0;i<sizeof(names)/sizeof(names[0]);i++){
-  char from[768];snprintf(from,sizeof(from),"%s/%s",RAM,names[i]);snprintf(path,sizeof(path),"%s/%s",dest,names[i]);copy(from,path,!strcmp(names[i],"initial-dmesg.txt")?8*1024*1024:LIMIT);
- }
- persistent=1;reason="CID/capacity/GPT sysfs/ext4 identity matched; ext4 mounted";
- snapshot("/proc/mounts","mounts.txt");status();return 0;
 }
 static void identity_snapshot(void) {
  const char *paths[]={"/sys/class/block/mmcblk0/size","/sys/class/block/mmcblk0/device/cid",
@@ -147,36 +124,70 @@ static void identity_snapshot(void) {
   dprintf(fd,"%s=%s\n",paths[i],b);
  }close(fd);
 }
-static int write_verify(void) {
- dev_t dev;struct stat st;struct statvfs fs;
- if(identity(&dev,0)||stat(ROOT,&st)||!S_ISDIR(st.st_mode)||st.st_dev!=dev||
-    statvfs(ROOT,&fs)||(fs.f_flag&ST_RDONLY)){
-  fprintf(stderr,"REFUSE: verified p38 must already be RW mounted at /rec-logs: %s\n",reason);return 1;
+/* Raw layout: two 50MiB slots, each a 4096B ASCII header followed by text.
+ * New boot overwrites the older slot. Append-only within one boot; full stops.
+ * Headers are publication records, not an atomicity or power-loss guarantee. */
+#define SLOT (50ULL*1024*1024)
+#define HEADER 4096
+static int put_at(int fd,const void *data,size_t n,uint64_t off){
+ if(off>2*SLOT||n>2*SLOT-off)return -1;
+ const char *p=data;while(n){ssize_t k=pwrite(fd,p,n,(off_t)off);if(k<0&&errno==EINTR)continue;if(k<=0)return -1;p+=k;n-=k;off+=(size_t)k;}return 0;
+}
+static int valid_header(const char *b,unsigned long long *seq){
+ return !strncmp(b,"RECLOG-RAW v1\n",14)&&sscanf(b+14,"sequence=%llu",seq)==1&&*seq<0x7fffffffffffffffULL;
+}
+static int raw_worker(void){
+ dev_t dev;int fd=-1;uint64_t base=0,used=0;unsigned long long seq=0,q[2]={0,0};
+ char boot[80],head[HEADER],old[2][HEADER+1],buf[16384];struct utsname u;uname(&u);
+ for(int i=0;i<30&&!stop;i++){
+  attempts++;identity_snapshot();if(!identity(&dev,1))break;
+  status();write(heartbeat,".",1);poll(NULL,0,2000);
  }
- char path[256];snprintf(path,sizeof(path),ROOT "/.rw-check-%ld.bin",(long)getpid());
- unsigned char *a=NULL,*b=NULL;
- if(posix_memalign((void **)&a,4096,4096)||posix_memalign((void **)&b,4096,4096)){free(a);free(b);return 1;}
- for(size_t i=0;i<4096;i++)a[i]=(unsigned char)((i*73+19)^((i>>4)&255));
- int fd=open(path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_SYNC,0600);
- int r=1;if(fd<0)goto done;
- if(write_all(fd,a,4096)||fsync(fd)){close(fd);goto done;}
- close(fd);
- /* Direct read avoids satisfying the verification from page cache. */
- fd=open(path,O_RDONLY|O_DIRECT|O_NOFOLLOW);
- if(fd<0)goto done;
- ssize_t n=pread(fd,b,4096,0);close(fd);
- if(n!=4096||memcmp(a,b,4096))goto done;
- fd=open(ROOT,O_RDONLY|O_DIRECTORY);if(fd<0)goto done;
- if(fsync(fd)||syncfs(fd)){close(fd);goto done;}close(fd);r=0;
- done:
- printf("%s: 4096-byte file offset=0, fsync + O_DIRECT readback; file=%s\n",r?"FAIL":"PASS",path);
- free(a);free(b);return r;
+ if(identity(&dev,1)){status();return 1;}
+ if(text("/proc/sys/kernel/random/boot_id",boot,sizeof(boot)))return 1;
+ for(char *p=boot;*p;p++)if(!((*p>='0'&&*p<='9')||(*p>='a'&&*p<='f')||*p=='-'))return 1;
+ fd=open(NODE,O_RDWR|O_CLOEXEC|O_NOFOLLOW);if(fd<0)return 1;
+ struct stat st;uint64_t bytes=0;
+ if(fstat(fd,&st)||!S_ISBLK(st.st_mode)||st.st_rdev!=dev||ioctl(fd,BLKGETSIZE64,&bytes)||bytes!=2*SLOT||already_mounted(dev)!=0){close(fd);return 1;}
+ for(int i=0;i<2;i++){memset(old[i],0,sizeof(old[i]));if(pread(fd,old[i],HEADER,(off_t)(i*SLOT))!=HEADER){close(fd);return 1;}if(!valid_header(old[i],&q[i]))q[i]=0;}
+ base=q[0]<=q[1]?0:SLOT;seq=(q[0]>q[1]?q[0]:q[1])+1;
+ persistent=1;reason="raw p38 identity verified; bounded append-only slot";status();
+ /* Invalidate selected old slot before replacing any payload. */
+ memset(head,0,sizeof(head));if(put_at(fd,head,sizeof(head),base)||fdatasync(fd))goto fail;
+ const char *names[]={"kernel-version.txt","identity-before-mount.txt","initial-dmesg.txt","dmesg.log.1","dmesg.log","dmesg-fallback.txt","recovery.log","uptime.txt"};
+ time_t last=0;
+ while(!stop){
+  write(heartbeat,".",1);struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);
+  if(ts.tv_sec-last<5){poll(NULL,0,250);continue;}last=ts.tv_sec;
+  /* Repeated bounded snapshots are explicitly delimited; do not imply lossless streaming. */
+  snapshot("/tmp/recovery.log","recovery.log");snapshot("/proc/uptime","uptime.txt");
+  for(size_t i=0;i<sizeof(names)/sizeof(names[0]);i++){
+   char path[768],tag[256];snprintf(path,sizeof(path),RAM "/%s",names[i]);
+   int in=open(path,O_RDONLY|O_CLOEXEC|O_NOFOLLOW|O_NONBLOCK);if(in<0)continue;
+   if(fstat(in,&st)||!S_ISREG(st.st_mode)){close(in);continue;}
+   int n=snprintf(tag,sizeof(tag),"\n--- snapshot uptime=%ld source=%s ---\n",(long)ts.tv_sec,names[i]);
+   if(used+(size_t)n>SLOT-HEADER){close(in);goto full;}
+   if(put_at(fd,tag,(size_t)n,base+HEADER+used)){close(in);goto fail;}used+=(size_t)n;
+   size_t cap=!strcmp(names[i],"initial-dmesg.txt")?8*1024*1024:LIMIT;
+   while(cap){ssize_t k=read(in,buf,sizeof(buf)<cap?sizeof(buf):cap);if(k<=0)break;
+    if(used+(size_t)k>SLOT-HEADER){close(in);goto full;}
+    if(put_at(fd,buf,(size_t)k,base+HEADER+used)){close(in);goto fail;}used+=(size_t)k;cap-=(size_t)k;
+   }close(in);
+  }
+  /* Flush data first, then publish bounded length/sequence in text header. */
+  if(fdatasync(fd))goto fail;
+  memset(head,0,sizeof(head));snprintf(head,sizeof(head),"RECLOG-RAW v1\nsequence=%llu\nslot_offset=%llu\ntext_offset=4096\nvalid_length=%llu\nkernel=%s %s\nboot_id=%s\npolicy=older-slot-replaced-on-boot;append-only;stop-when-full\n",seq,(unsigned long long)base,(unsigned long long)used,u.release,u.version,boot);
+  if(put_at(fd,head,sizeof(head),base)||fdatasync(fd))goto fail;
+ }
+ close(fd);return 0;
+ full: reason="raw slot full; stopped without wrap; RAM collection continues";persistent=0;status();close(fd);return 0;
+ fail: reason="raw IO failure; RAM collection continues; no retry";persistent=0;status();close(fd);return 1;
 }
 int main(int argc,char **argv) {
- if(argc==2&&!strcmp(argv[1],"--write-verify"))return write_verify();
+ if(argc==2&&!strcmp(argv[1],"--write-verify")){fprintf(stderr,"REFUSE: raw mode has no file write test\n");return 1;}
  /* Read-only CLI is useful for later target review; never mounts or writes p38. */
  if(argc==2&&!strcmp(argv[1],"--check")){
-  dev_t dev;int r=identity(&dev,0);printf("%s: %s\n",r?"REFUSE":"MATCH",r?reason:"CID/capacity/p38/ext4 identity verified");return r?1:0;
+  dev_t dev;int r=identity(&dev,0);printf("%s: %s\n",r?"REFUSE":"MATCH",r?reason:"CID/capacity/p38/block read identity verified");return r?1:0;
  }
  umask(0077);signal(SIGPIPE,SIG_IGN);signal(SIGTERM,stopped);signal(SIGINT,stopped);
  if(mkdir(RAM,0700)&&errno!=EEXIST)return 1;
@@ -219,42 +230,5 @@ int main(int argc,char **argv) {
   }
   kill(worker,SIGKILL);waitpid(worker,NULL,WNOHANG);close(hb[0]);if(kmsg>=0)close(kmsg);return 0;
  }
- close(hb[0]);heartbeat=hb[1];
- int kmsg=-1;char b[16384];time_t last=0,next_attempt=0;int mounted_attempts=0;
- status();
- while(!stop){
-  if(write(heartbeat,".",1)<0&&errno==EPIPE)break;
-  struct timespec ts;clock_gettime(CLOCK_MONOTONIC,&ts);
-  time_t now=ts.tv_sec;
-  if(!persistent&&mounted_attempts<30&&now>=next_attempt){
-   identity_snapshot();enter_persistent();mounted_attempts++;next_attempt=now+2;status();
-  }
-  if(now-last>=5){
-   if(persistent){
-    snapshot(RAM "/dmesg.log.1","dmesg.log.1");
-    snapshot(RAM "/dmesg.log","dmesg.log");
-    snapshot(RAM "/dmesg-fallback.txt","dmesg-fallback.txt");
-   }
-   snapshot("/proc/uptime","uptime.txt");
-   snapshot("/tmp/recovery.log","recovery.log");
-   if(0){ /* RAM collector owns fallback snapshots. */
-    int n=klogctl(3,b,sizeof(b));if(n>0){char p[768];snprintf(p,sizeof(p),"%s/dmesg-fallback.txt",dest);file_write(p,b,(size_t)n);}
-   }
-   if(persistent){
-    int failed=0;
-    int fd=open(dest,O_RDONLY|O_DIRECTORY|O_CLOEXEC);
-    if(fd>=0){failed=syncfs(fd)!=0;close(fd);}else failed=1;
-    struct statvfs fs;
-    if(failed||statvfs(ROOT,&fs)||(fs.f_flag&ST_RDONLY)||fs.f_bavail*fs.f_frsize<8*1024*1024){
-     /* Keep old logs; never delete other boots or original build.prop. */
-     persistent=0;strcpy(dest,RAM);reason="sync/filesystem/space failure; switched to RAM";mounted_attempts=30;
-    }
-   }
-   status();last=now;
-  }
-  struct pollfd pfd={.fd=kmsg,.events=POLLIN};poll(&pfd,kmsg>=0?1:0,250);
- }
- if(persistent){snapshot("/tmp/recovery.log","recovery.log");status();int fd=open(dest,O_RDONLY|O_DIRECTORY);if(fd>=0){syncfs(fd);close(fd);}}
- if(kmsg>=0)close(kmsg);
- return 0;
+ close(hb[0]);heartbeat=hb[1];return raw_worker();
 }

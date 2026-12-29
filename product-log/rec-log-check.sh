@@ -8,9 +8,8 @@ case "${1:-}" in
     exec /sbin/rec-logd --check
     ;;
   --write-verify)
-    echo 'Review /dev/rec-log-ram/status.txt and /rec-logs/boot-*/initial-dmesg.txt first.'
-    echo 'A PASS verifies one synchronous 4096-byte regular file, not power-loss durability.'
-    exec /sbin/rec-logd --write-verify
+    echo 'REFUSE: raw partition logging has no filesystem write test.'
+    exit 1
     ;;
   *)
     echo 'Usage: /sbin/rec-log-check.sh --identity | --write-verify'

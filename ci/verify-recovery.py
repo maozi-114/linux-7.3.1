@@ -22,7 +22,7 @@ SPRD_WATCHDOG WATCHDOG_HANDLE_BOOT_ENABLED WATCHDOG_SYSFS
 BLOCK MMC MMC_BLOCK MMC_SDHCI MMC_SDHCI_PLTFM MMC_SDHCI_IO_ACCESSORS
 MMC_SDHCI_SPRD_R11P1_RO EFI_PARTITION REGULATOR
 SECURITY AUDIT INET SECURITY_NETWORK SECURITY_SELINUX SECURITY_SELINUX_DEVELOP
-FS_POSIX_ACL TMPFS_POSIX_ACL TMPFS_XATTR UNIX98_PTYS NETWORK_SECMARK EXT4_FS JBD2 CRC16 FS_IOMAP'''.split()
+FS_POSIX_ACL TMPFS_POSIX_ACL TMPFS_XATTR UNIX98_PTYS NETWORK_SECMARK'''.split()
 missing = [(k, c.get('CONFIG_' + k)) for k in required if c.get('CONFIG_' + k) != 'y']
 assert not missing, missing
 for key in 'SCSI DRM FB USB_SUPPORT MODULES EFI ACPI RANDOMIZE_BASE MMC_CQHCI MMC_HSQ PM MMC_SDHCI_SPRD'.split():
@@ -102,7 +102,7 @@ assert nm['__init_end'] <= nm['__recovery_dtb_start'], \
 assert image_size == nm['_end'] - base
 # libfdt.h implements fdt_setprop() as a static inline wrapper around
 # fdt_setprop_namelen(); only the out-of-line implementation must be linked.
-for key in ['fdt_open_into', 'fdt_setprop_namelen', 'fdt_pack', 'r11p1_probe', 'mmc_init_card', 'ext4_fill_super', 'jbd2_journal_init_inode']:
+for key in ['fdt_open_into', 'fdt_setprop_namelen', 'fdt_pack', 'r11p1_probe', 'mmc_init_card']:
     assert key in nm, key
 # Early-boot path: the loader FDT is the only FDT mapped by the initial
 # idmap/__pi_early_map_kernel(); the embedded blob is picked up later in
