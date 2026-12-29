@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: GPL-2.0
+/* R11P1 first enumeration diagnostic. Derived from sdhci-sprd.c
+ * Copyright (C) 2018 Spreadtrum, Inc.
+ * Original author: Chunyan Zhang <chunyan.zhang@unisoc.com>
+ * No DMA, no tuning, no supply/pin reprogramming, no media writes.
+ */
+#include <linux/delay.h>
+#include <linux/dma-mapping.h>
+#include <linux/highmem.h>
+#include <linux/iopoll.h>
+#include <linux/mmc/host.h>
+#include <linux/mmc/mmc.h>
+#include <linux/module.h>
+#include <linux/of.h>
+#include <linux/pinctrl/consumer.h>
+#include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
+#include <linux/regulator/consumer.h>
+#include <linux/slab.h>
+
+#include "sdhci-pltfm.h"
+
+#define SDHCI_SPRD_MAX_CUR 0xFFFFFF
+#define SDHCI_HW_RESET_CARD BIT(3)
+/* R11P1 WR_RDY/RD_RDY are documented, but shipping driver never used PIO. */
+#define SDHCI_SPRD_INT_SIGNAL_MASK (0x1B7F410B | SDHCI_INT_DATA_AVAIL | SDHCI_INT_SPACE_AVAIL)
+#define SDHCI_SPRD_REG_32_BUSY_POSI 0x250
+#define SDHCI_SPRD_BIT_OUTR_CLK_AUTO_EN BIT(25)
+#define SDHCI_SPRD_BIT_INNR_CLK_AUTO_EN BIT(24)
+#define SDHCI_SPRD_CLK_MAX_DIV 1023
+struct r11p1_host {
+	struct clk *mux, *source, *enable;
+	unsigned long base_rate;
+};
+#define TO_SPRD_HOST(host) ((struct r11p1_host *)sdhci_pltfm_priv(sdhci_priv(host)))
+static inline u32 sdhci_sprd_readl(struct sdhci_host *host, int reg)
+{
+	if (unlikely(reg == SDHCI_MAX_CURRENT))
+		return SDHCI_SPRD_MAX_CUR;
+
+	return readl_relaxed(host->ioaddr + reg);
+}
+
+static inline void sdhci_sprd_writel(struct sdhci_host *host, u32 val, int reg)
+{
+	/* SDHCI_MAX_CURRENT is reserved on Spreadtrum's platform */
+	if (unlikely(reg == SDHCI_MAX_CURRENT))
+		return;
+
+	if (unlikely(reg == SDHCI_SIGNAL_ENABLE || reg == SDHCI_INT_ENABLE))
+		val = val & SDHCI_SPRD_INT_SIGNAL_MASK;
+
+	writel_relaxed(val, host->ioaddr + reg);
+}
+
+static inline void sdhci_sprd_writew(struct sdhci_host *host, u16 val, int reg)
+{
+	/* Shipping R11P1 uses 32-bit count at 0x00 from spec 4.00,
+	 * whereas generic SDHCI starts this at 4.10. Route its 16-bit
+	 * count write here and use a full 32-bit MMIO write in either path.
+	 * max_blk_count stays <= 65535, as in the shipping driver.
+	 */
+	if (reg == SDHCI_BLOCK_COUNT && host->version >= SDHCI_SPEC_400) {
+		if (host->version < SDHCI_SPEC_410)
+			writel_relaxed(val, host->ioaddr + SDHCI_32BIT_BLK_CNT);
+		return;
+	}
+	if (reg == SDHCI_32BIT_BLK_CNT && host->version >= SDHCI_SPEC_400) {
+		writel_relaxed(val, host->ioaddr + reg);
+		return;
+	}
+	writew_relaxed(val, host->ioaddr + reg);
+}
+
+static inline void sdhci_sprd_writeb(struct sdhci_host *host, u8 val, int reg)
+{
+	/*
+	 * Since BIT(3) of SDHCI_SOFTWARE_RESET is reserved according to the
+	 * standard specification, sdhci_reset() write this register directly
+	 * without checking other reserved bits, that will clear BIT(3) which
+	 * is defined as hardware reset on Spreadtrum's platform and clearing
+	 * it by mistake will lead the card not work. So here we need to work
+	 * around it.
+	 */
+	if (unlikely(reg == SDHCI_SOFTWARE_RESET)) {
+		if (readb_relaxed(host->ioaddr + reg) & SDHCI_HW_RESET_CARD)
+			val |= SDHCI_HW_RESET_CARD;
+	}
+
+	writeb_relaxed(val, host->ioaddr + reg);
+}
+
+static inline u32 sdhci_sprd_calc_div(u32 base_clk, u32 clk)
+{
+	/* R11P1: divisor zero means source/2; otherwise source/(4*div).
+	 * Round up in one operation, avoiding truncated intermediate divisions.
+	 */
+	if (base_clk <= (u64)clk * 2)
+		return 0;
+	return min_t(u32, DIV_ROUND_UP_ULL(base_clk, (u64)clk * 4),
+		     SDHCI_SPRD_CLK_MAX_DIV);
+}
+
+static inline void _sdhci_sprd_set_clock(struct sdhci_host *host,
+					unsigned int clk)
+{
+	struct r11p1_host *sprd_host = TO_SPRD_HOST(host);
+	u32 div, val, mask;
+
+	sdhci_writew(host, 0, SDHCI_CLOCK_CONTROL);
+
+	div = sdhci_sprd_calc_div(sprd_host->base_rate, clk);
+	div = ((div & 0x300) >> 2) | ((div & 0xFF) << 8);
+	sdhci_enable_clk(host, div);
+
+	val = sdhci_readl(host, SDHCI_SPRD_REG_32_BUSY_POSI);
+	mask = SDHCI_SPRD_BIT_OUTR_CLK_AUTO_EN | SDHCI_SPRD_BIT_INNR_CLK_AUTO_EN;
+	/* Enable CLK_AUTO when the clock is greater than 400K. */
+	if (clk > 400000) {
+		if (mask != (val & mask)) {
+			val |= mask;
+			sdhci_writel(host, val, SDHCI_SPRD_REG_32_BUSY_POSI);
+		}
+	} else {
+		if (val & mask) {
+			val &= ~mask;
+			sdhci_writel(host, val, SDHCI_SPRD_REG_32_BUSY_POSI);
+		}
+	}
+}
+
+static unsigned int r11p1_timeout(struct sdhci_host *host)
+{
+	return 1U << 31;
+}
+static void r11p1_clock(struct sdhci_host *host, unsigned int clock)
+{
+	struct r11p1_host *p = TO_SPRD_HOST(host);
+	u32 div, invert;
+	if (!clock) {
+		sdhci_writew(host, 0, SDHCI_CLOCK_CONTROL);
+		host->mmc->actual_clock = 0;
+		return;
+	}
+	clock = min(clock, 25000000U);
+	/* Same low-speed sampling inversion used by shipping R11P1. */
+	invert = sdhci_readl(host, 0x208);
+	if (clock <= 400000)
+		invert |= BIT(13) | BIT(21);
+	else
+		invert &= ~(BIT(13) | BIT(21));
+	sdhci_writel(host, invert, 0x208);
+	_sdhci_sprd_set_clock(host, clock);
+	div = sdhci_sprd_calc_div(p->base_rate, clock);
+	host->mmc->actual_clock = p->base_rate / (div ? 4 * div : 2);
+}
+static unsigned int r11p1_max_clock(struct sdhci_host *host)
+{
+	return TO_SPRD_HOST(host)->base_rate / 2;
+}
+static unsigned int r11p1_min_clock(struct sdhci_host *host)
+{
+	return max_t(unsigned long, 100000,
+		DIV_ROUND_UP(TO_SPRD_HOST(host)->base_rate, 4 * 1023));
+}
+static unsigned int r11p1_ro(struct sdhci_host *host)
+{
+	return 1;
+}
+static void r11p1_power(struct sdhci_host *host, unsigned char mode,
+	unsigned short vdd)
+{
+	/* Explicit diagnostic contract: preserve SC2730 and pad voltage state.
+  * No fabricated supply, no SDHCI_POWER_CONTROL write and no power cycle.
+  */
+}
+static void r11p1_bus_width(struct sdhci_host *host, int width)
+{
+	u8 ctrl = sdhci_readb(host, SDHCI_HOST_CONTROL);
+
+	/* Clear both retained width bits, even after masking host capabilities. */
+	ctrl &= ~(SDHCI_CTRL_4BITBUS | SDHCI_CTRL_8BITBUS);
+	sdhci_writeb(host, ctrl, SDHCI_HOST_CONTROL);
+}
+static void r11p1_signaling(struct sdhci_host *host, unsigned int timing)
+{
+	u16 ctrl = sdhci_readw(host, SDHCI_HOST_CONTROL2);
+	ctrl &= ~SDHCI_CTRL_UHS_MASK;
+	sdhci_writew(host, ctrl, SDHCI_HOST_CONTROL2);
+}
+static int r11p1_voltage(struct mmc_host *mmc, struct mmc_ios *ios)
+{
+	/* Legacy protocol may report 3.3 V here while physical I/O is fixed 1.8 V.
+  * Never claim voltage switching support or touch SC2730/pad registers.
+  */
+	return ios->signal_voltage == MMC_SIGNAL_VOLTAGE_330 ? 0 : -EOPNOTSUPP;
+}
+static bool r11p1_command_allowed(struct mmc_command *cmd)
+{
+	u32 index, value;
+	if (!cmd)
+		return true;
+	switch (cmd->opcode) {
+	case MMC_GO_IDLE_STATE:
+	case MMC_SEND_OP_COND:
+	case MMC_ALL_SEND_CID:
+	case MMC_SET_RELATIVE_ADDR:
+	case MMC_SELECT_CARD:
+	case MMC_SEND_EXT_CSD:
+	case MMC_SEND_CSD:
+	case MMC_STOP_TRANSMISSION:
+	case MMC_SEND_STATUS:
+	case MMC_SET_BLOCKLEN:
+	case MMC_READ_SINGLE_BLOCK:
+	case MMC_READ_MULTIPLE_BLOCK:
+		return true;
+	case MMC_SET_BLOCK_COUNT:
+		return !(cmd->arg & 0xffff0000U);
+	case MMC_SWITCH:
+		index = (cmd->arg >> 16) & 0xff;
+		value = (cmd->arg >> 8) & 0xff;
+		/* Only volatile bus-width/timing changes used by legacy enumeration.
+   * Keep one-bit legacy timing in this diagnostic DT. Reject all other
+   * EXT_CSD changes, including partition config, cache and sanitize.
+   */
+		return !(cmd->arg & 0xfc0000f8U) &&
+		(cmd->arg & 7) == EXT_CSD_CMD_SET_NORMAL &&
+		((cmd->arg >> 24) & 3) == MMC_SWITCH_MODE_WRITE_BYTE &&
+	((index == EXT_CSD_BUS_WIDTH && value == EXT_CSD_BUS_WIDTH_1) ||
+	(index == EXT_CSD_HS_TIMING && value == EXT_CSD_TIMING_BC));
+	default:
+		return false;
+	}
+}
+static void r11p1_request(struct mmc_host *mmc, struct mmc_request *mrq)
+{
+	if ((mrq->data && (mrq->data->flags & MMC_DATA_WRITE)) ||
+	!r11p1_command_allowed(mrq->cmd) ||
+	!r11p1_command_allowed(mrq->sbc) ||
+	!r11p1_command_allowed(mrq->stop)) {
+		dev_warn_ratelimited(mmc_dev(mmc), "R11P1 diagnostic rejected CMD%u arg=%08x\n",
+	mrq->cmd->opcode, mrq->cmd->arg);
+		mrq->cmd->error = -EROFS;
+		if (mrq->data) {
+			mrq->data->error = -EROFS;
+			mrq->data->bytes_xfered = 0;
+		}
+		mmc_request_done(mmc, mrq);
+		return;
+	}
+	sdhci_request(mmc, mrq);
+}
+static const struct sdhci_ops r11p1_ops = {
+	.read_l = sdhci_sprd_readl,
+	.write_l = sdhci_sprd_writel,
+	.write_w = sdhci_sprd_writew,
+	.write_b = sdhci_sprd_writeb,
+	.set_clock = r11p1_clock,
+	.set_power = r11p1_power,
+	.get_max_clock = r11p1_max_clock,
+	.get_min_clock = r11p1_min_clock,
+	.set_bus_width = r11p1_bus_width,
+	.reset = sdhci_reset,
+	.set_uhs_signaling = r11p1_signaling,
+	.get_ro = r11p1_ro,
+	.get_max_timeout_count = r11p1_timeout,
+};
+static const struct sdhci_pltfm_data r11p1_data = {
+	.ops = &r11p1_ops,
+	.quirks = SDHCI_QUIRK_BROKEN_CARD_DETECTION |
+	SDHCI_QUIRK_DATA_TIMEOUT_USES_SDCLK |
+	SDHCI_QUIRK_BROKEN_DMA | SDHCI_QUIRK_BROKEN_ADMA,
+	.quirks2 = SDHCI_QUIRK2_USE_32BIT_BLK_CNT |
+	SDHCI_QUIRK2_PRESET_VALUE_BROKEN | SDHCI_QUIRK2_BROKEN_HS200,
+};
+static int r11p1_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct sdhci_host *host;
+	struct r11p1_host *p;
+	int ret;
+	/* Shipping compatible alone never opts into this experimental PIO port. */
+	if (!of_property_read_bool(dev->of_node, "sprd,diagnostic-pio-read-only") ||
+	!of_property_read_bool(dev->of_node, "sprd,preserve-boot-power"))
+		return dev_err_probe(dev, -EINVAL, "explicit PIO/power-preserve policy required\n");
+	if (of_find_property(dev->of_node, "vmmc-supply", NULL) ||
+	of_find_property(dev->of_node, "vqmmc-supply", NULL) ||
+	of_find_property(dev->of_node, "pinctrl-0", NULL))
+		return dev_err_probe(dev, -EINVAL, "supply/pinctrl control not implemented in diagnostic\n");
+	host = sdhci_pltfm_init(pdev, &r11p1_data, sizeof(*p));
+	if (IS_ERR(host))
+		return PTR_ERR(host);
+	p = TO_SPRD_HOST(host);
+	p->mux = devm_clk_get(dev, "sdio_clk");
+	if (IS_ERR(p->mux)) {
+		ret = PTR_ERR(p->mux);
+		goto free;
+	}
+	p->source = devm_clk_get(dev, "sdio_clk_source");
+	if (IS_ERR(p->source)) {
+		ret = PTR_ERR(p->source);
+		goto free;
+	}
+	p->enable = devm_clk_get(dev, "sdio_ahb_enable");
+	if (IS_ERR(p->enable)) {
+		ret = PTR_ERR(p->enable);
+		goto free;
+	}
+	ret = clk_set_parent(p->mux, p->source);
+	if (ret)
+		goto free;
+	ret = clk_prepare_enable(p->enable);
+	if (ret)
+		goto free;
+	ret = clk_prepare_enable(p->mux);
+	if (ret)
+		goto disable_bus;
+	p->base_rate = clk_get_rate(p->mux);
+	if (!p->base_rate || p->base_rate > UINT_MAX) {
+		ret = -EINVAL;
+		dev_err(dev, "invalid real mux rate %lu; no 26MHz fallback\n", p->base_rate);
+		goto disable_mux;
+	}
+	ret = mmc_of_parse(host->mmc);
+	if (ret)
+		goto disable_mux;
+	/* Constrain DT as well as capability registers, before core setup. */
+	host->mmc->caps = MMC_CAP_NONREMOVABLE;
+	host->mmc->caps2 = MMC_CAP2_NO_SD | MMC_CAP2_NO_SDIO | MMC_CAP2_BOOTPART_NOACC;
+	host->mmc->f_max = min_t(unsigned long, 25000000, p->base_rate / 2);
+	host->mmc->ocr_avail = MMC_VDD_29_30 | MMC_VDD_30_31;
+	host->mmc_host_ops.request = r11p1_request;
+	host->mmc_host_ops.request_atomic = NULL;
+	host->mmc_host_ops.start_signal_voltage_switch = r11p1_voltage;
+	sdhci_enable_v4_mode(host);
+	sdhci_read_caps(host);
+	host->caps &= ~(SDHCI_CAN_DO_SDMA | SDHCI_CAN_DO_ADMA1 |
+	SDHCI_CAN_DO_ADMA2 | SDHCI_CAN_DO_HISPD |
+	SDHCI_CAN_DO_8BIT | SDHCI_CAN_64BIT | SDHCI_CAN_64BIT_V4);
+	host->caps1 = 0;
+	dev_warn(dev, "experimental R11P1 PIO RO: mux=%lu source=%lu max=%u; "
+	"SC2730 vddemmccore and pinmux retained; no power recovery\n",
+	p->base_rate, clk_get_rate(p->source), host->mmc->f_max);
+	dev_info(dev, "version=%04x caps=%08x ctrl2=%04x reset=%02x busy=%08x power=%02x present=%08x\n",
+	sdhci_readw(host, SDHCI_HOST_VERSION), host->caps,
+	sdhci_readw(host, SDHCI_HOST_CONTROL2),
+	sdhci_readb(host, SDHCI_SOFTWARE_RESET),
+	sdhci_readl(host, SDHCI_SPRD_REG_32_BUSY_POSI),
+	sdhci_readb(host, SDHCI_POWER_CONTROL),
+	sdhci_readl(host, SDHCI_PRESENT_STATE));
+	ret = sdhci_add_host(host);
+	if (!ret)
+		return 0;
+disable_mux:
+	clk_disable_unprepare(p->mux);
+disable_bus:
+	clk_disable_unprepare(p->enable);
+free:
+	/* Host allocation is managed by the current SDHCI core. */
+	return dev_err_probe(dev, ret, "R11P1 diagnostic probe failed\n");
+}
+static void r11p1_remove(struct platform_device *pdev)
+{
+	struct sdhci_host *host = platform_get_drvdata(pdev);
+	struct r11p1_host *p = TO_SPRD_HOST(host);
+	sdhci_remove_host(host, 0);
+	clk_disable_unprepare(p->mux);
+	clk_disable_unprepare(p->enable);
+	/* Host allocation is managed by the current SDHCI core. */
+}
+static const struct of_device_id r11p1_match[] = {
+	{ .compatible = "sprd,sdhc-r11p1" }, { }
+};
+MODULE_DEVICE_TABLE(of, r11p1_match);
+static struct platform_driver r11p1_driver = {
+	.probe = r11p1_probe,
+	.remove = r11p1_remove,
+	.driver = { .name = "sdhci-sprd-r11p1-ro", .of_match_table = r11p1_match },
+};
+module_platform_driver(r11p1_driver);
+MODULE_DESCRIPTION("R11P1 experimental PIO read-only enumeration");
+MODULE_LICENSE("GPL");

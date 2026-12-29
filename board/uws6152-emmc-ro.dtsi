@@ -1,0 +1,59 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* Include after uws6152-minimal.dts (or recovery DTS with same labels).
+ * PLL source and dependencies copied from running FDT, no fixed-clock stand-in.
+ * No supply node: explicit bootloader preservation, not regulated power support.
+ */
+&{/soc} {
+	emmc_ph_2: syscon@327e0000 {
+		compatible = "syscon";
+		#syscon-cells = <0x02>;
+		reg = <0x00 0x327e0000 0x00 0x10000>;
+		phandle = <0x02>;
+	};
+	emmc_ph_2a: pll1 {
+		compatible = "sprd,sharkl5-g3-pll";
+		sprd,syscon = <&emmc_ph_74>;
+		clocks = <&emmc_ph_81 0x00>;
+		#clock-cells = <0x01>;
+		phandle = <0x2a>;
+	};
+	emmc_ph_74: syscon@323c0000 {
+		compatible = "syscon";
+		#syscon-cells = <0x02>;
+		reg = <0x00 0x323c0000 0x00 0x10000>;
+		phandle = <0x74>;
+	};
+	emmc_ph_81: pmu-gate {
+		compatible = "sprd,sharkl5-pmu-gate";
+		sprd,syscon = <&emmc_ph_2>;
+		clocks = <&ph_1d>;
+		#clock-cells = <0x01>;
+		phandle = <0x81>;
+	};
+};
+&{/soc/ap-apb} {
+ emmc_ro: sdio@71400000 {
+  compatible = "sprd,sdhc-r11p1";
+  reg = <0 0x71400000 0 0x1000>;
+  interrupts = <0 10 4>;
+  status = "okay";
+  clock-names = "sdio_clk", "sdio_clk_source", "sdio_ahb_enable";
+  clocks = <&ph_1c 0x14>, <&emmc_ph_2a 0>, <&ph_1b 0x19>;
+  max-frequency = <25000000>;
+  bus-width = <1>;
+  non-removable;
+  no-sdio;
+  no-sd;
+  disable-wp;
+  /* voltage-ranges describes shipping VCC OCR only, does not set a rail. */
+  voltage-ranges = <3000 3000>;
+  sprd,diagnostic-pio-read-only;
+  sprd,preserve-boot-power;
+  /* Shipping vmmc=<0x2b> is SC2730 LDO_VDDEMMCCORE.
+   * Omitted deliberately until actual ADI/regulator integration is reviewed.
+   * Shipping node has no pinctrl or resets property; retain pad/gates state.
+   * No cap-mmc-hw-reset, HS/DDR capabilities, DMA or CQE.
+   */
+ };
+};
+&{/aliases} { mmc0 = "/soc/ap-apb/sdio@71400000"; };

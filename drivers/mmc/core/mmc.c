@@ -1620,6 +1620,7 @@ static int mmc_init_card(struct mmc_host *host, u32 ocr,
 	struct mmc_card *oldcard)
 {
 	struct mmc_card *card;
+	bool diagnostic_ro;
 	int err;
 	u32 cid[4];
 	u32 rocr;
@@ -1759,8 +1760,25 @@ static int mmc_init_card(struct mmc_host *host, u32 ocr,
 	 */
 	mmc_select_card_type(card);
 
+	/* Keep the ordinary legacy initialization and its final state setup.
+	 * Only suppress optional EXT_CSD configuration in this PIO diagnostic.
+	 */
+	diagnostic_ro = IS_ENABLED(CONFIG_MMC_SDHCI_SPRD_R11P1_RO) &&
+		of_device_is_compatible(host->parent->of_node, "sprd,sdhc-r11p1") &&
+		of_property_read_bool(host->parent->of_node,
+				      "sprd,diagnostic-pio-read-only");
+	if (diagnostic_ro &&
+	    (card->ext_csd.part_config & EXT_CSD_PART_CONFIG_ACC_MASK)) {
+		err = -EROFS;
+		pr_err("%s: diagnostic refuses retained non-user partition\n",
+		       mmc_hostname(host));
+		goto free_card;
+	}
+	if (diagnostic_ro)
+		mmc_card_set_readonly(card);
+
 	/* Enable ERASE_GRP_DEF. This bit is lost after a reset or power off. */
-	if (card->ext_csd.rev >= 3) {
+	if (!diagnostic_ro && card->ext_csd.rev >= 3) {
 		err = mmc_switch(card, EXT_CSD_CMD_SET_NORMAL,
 				 EXT_CSD_ERASE_GROUP_DEF, 1,
 				 card->ext_csd.generic_cmd6_time);
@@ -1802,7 +1820,7 @@ static int mmc_init_card(struct mmc_host *host, u32 ocr,
 	/*
 	 * Enable power_off_notification byte in the ext_csd register
 	 */
-	if (card->ext_csd.rev >= 6) {
+	if (!diagnostic_ro && card->ext_csd.rev >= 6) {
 		err = mmc_switch(card, EXT_CSD_CMD_SET_NORMAL,
 				 EXT_CSD_POWER_OFF_NOTIFICATION,
 				 EXT_CSD_POWER_ON,
@@ -1868,7 +1886,7 @@ static int mmc_init_card(struct mmc_host *host, u32 ocr,
 	/*
 	 * Enable HPI feature (if supported)
 	 */
-	if (card->ext_csd.hpi) {
+	if (!diagnostic_ro && card->ext_csd.hpi) {
 		err = mmc_switch(card, EXT_CSD_CMD_SET_NORMAL,
 				EXT_CSD_HPI_MGMT, 1,
 				card->ext_csd.generic_cmd6_time);
@@ -1890,7 +1908,7 @@ static int mmc_init_card(struct mmc_host *host, u32 ocr,
 	 * sudden power failure tests. Let's extend the timeout to a minimum of
 	 * DEFAULT_CACHE_EN_TIMEOUT_MS and do it for all cards.
 	 */
-	if (card->ext_csd.cache_size > 0) {
+	if (!diagnostic_ro && card->ext_csd.cache_size > 0) {
 		unsigned int timeout_ms = MIN_CACHE_EN_TIMEOUT_MS;
 
 		timeout_ms = max(card->ext_csd.generic_cmd6_time, timeout_ms);

@@ -202,3 +202,5 @@
 /include/ "uws6152-pmic-restart.dtsi"
 
 /include/ "uws6152-watchdog.dtsi"
+
+/include/ "uws6152-emmc-ro.dtsi"

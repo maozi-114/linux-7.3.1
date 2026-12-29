@@ -700,6 +700,17 @@ config MMC_SDRICOH_CS
 	  To compile this driver as a module, choose M here: the
 	  module will be called sdricoh_cs.
 
+config MMC_SDHCI_SPRD_R11P1_RO
+	bool "Experimental R11P1 PIO read-only enumeration"
+	depends on ARCH_SPRD || COMPILE_TEST
+	depends on MMC_SDHCI_PLTFM && OF
+	select MMC_SDHCI_IO_ACCESSORS
+	help
+	  First-enumeration diagnostic for UWS6152 R11P1. Requires explicit
+	  DT opt-in. Keeps boot firmware supplies and pinmux, limits the bus
+	  to one-bit legacy at up to 25 MHz, refuses media writes and erase.
+	  PIO support has not been proven on hardware. No runtime PM.
+
 config MMC_SDHCI_SPRD
 	tristate "Spreadtrum SDIO host Controller"
 	depends on ARCH_SPRD || COMPILE_TEST

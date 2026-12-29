@@ -34,7 +34,8 @@ case "$PROFILE" in
     "$SRC/scripts/kconfig/merge_config.sh" -m -O "$OUT" "$OUT/.config" \
       "$SRC/ci/configs/recovery-diagnostic.config" \
       "$SRC/ci/configs/minimal-recovery.config" \
-      "$SRC/ci/configs/recovery-integration.config"
+      "$SRC/ci/configs/recovery-integration.config" \
+      "$SRC/ci/configs/recovery-emmc-ro.config"
     ;;
   *) echo "Unknown KERNEL_PROFILE: $PROFILE" >&2; exit 2 ;;
 esac

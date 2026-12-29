@@ -18,10 +18,12 @@ PSTORE_PMSG TTY SERIAL_SPRD SERIAL_SPRD_CONSOLE SERIAL_EARLYCON PRINTK
 COMPAT BINFMT_ELF BINFMT_SCRIPT PROC_FS SYSFS SHMEM TMPFS DEVTMPFS NET UNIX
 FUTEX EPOLL CC_OPTIMIZE_FOR_SIZE CMDLINE_FROM_BOOTLOADER SPI SPI_SPRD_ADI
 HWSPINLOCK HWSPINLOCK_SPRD MISC_FILESYSTEMS WATCHDOG WATCHDOG_CORE
-SPRD_WATCHDOG WATCHDOG_HANDLE_BOOT_ENABLED WATCHDOG_SYSFS'''.split()
+SPRD_WATCHDOG WATCHDOG_HANDLE_BOOT_ENABLED WATCHDOG_SYSFS
+BLOCK MMC MMC_BLOCK MMC_SDHCI MMC_SDHCI_PLTFM MMC_SDHCI_IO_ACCESSORS
+MMC_SDHCI_SPRD_R11P1_RO EFI_PARTITION REGULATOR'''.split()
 missing = [(k, c.get('CONFIG_' + k)) for k in required if c.get('CONFIG_' + k) != 'y']
 assert not missing, missing
-for key in 'BLOCK MMC SCSI DRM FB USB_SUPPORT MODULES EFI ACPI RANDOMIZE_BASE'.split():
+for key in 'SCSI DRM FB USB_SUPPORT MODULES EFI ACPI RANDOMIZE_BASE MMC_CQHCI MMC_HSQ PM MMC_SDHCI_SPRD'.split():
     assert c.get('CONFIG_' + key, 'n') == 'n', key
 assert c['CONFIG_ARM64_RECOVERY_DTB_PATH'] == '"board/uws6152-recovery.dtb"'
 assert c['CONFIG_WATCHDOG_OPEN_TIMEOUT'] == '0'
@@ -50,6 +52,23 @@ assert len(clocks) == 4 and clocks[1::2] == ['37', '41']
 gate = '/soc/aonapb-gate'
 assert dtget(gate, 'compatible', 's') == 'sprd,sharkl5-aon-gate'
 assert clocks[0] == clocks[2] == dtget(gate, 'phandle')
+e = '/soc/ap-apb/sdio@71400000'
+assert dtget(e, 'compatible', 's') == 'sprd,sdhc-r11p1'
+assert dtget(e, 'reg') == '0 71400000 0 1000'
+assert dtget(e, 'interrupts') == '0 a 4'
+assert dtget(e, 'status', 's') == 'okay'
+assert dtget(e, 'bus-width') == '1'
+assert dtget(e, 'max-frequency') == '17d7840'
+assert dtget(e, 'clock-names', 's') == 'sdio_clk sdio_clk_source sdio_ahb_enable'
+for prop in ['sprd,diagnostic-pio-read-only', 'sprd,preserve-boot-power', 'non-removable', 'no-sd', 'no-sdio']:
+    dtget(e, prop)
+ec = dtget(e, 'clocks').split()
+assert ec == [dtget('/soc/clock-controller@20200000', 'phandle'), '14',
+              dtget('/soc/pll1', 'phandle'), '0',
+              dtget('/soc/apapb-gate', 'phandle'), '19']
+assert dtget('/soc/pll1', 'compatible', 's') == 'sprd,sharkl5-g3-pll'
+assert dtget('/soc/pmu-gate', 'compatible', 's') == 'sprd,sharkl5-pmu-gate'
+assert dtget('/aliases', 'mmc0', 's') == e
 assert b[56:60] == b'ARMd', "ARM64 Image magic"
 offset, image_size, flags = struct.unpack_from('<QQQ', b, 8)
 nm = {}
@@ -69,7 +88,7 @@ assert nm['__recovery_dtb_end'] <= nm['_edata']
 assert image_size == nm['_end'] - base
 # libfdt.h implements fdt_setprop() as a static inline wrapper around
 # fdt_setprop_namelen(); only the out-of-line implementation must be linked.
-for key in ['fdt_open_into', 'fdt_setprop_namelen', 'fdt_pack']:
+for key in ['fdt_open_into', 'fdt_setprop_namelen', 'fdt_pack', 'r11p1_probe', 'mmc_init_card']:
     assert key in nm, key
 # Early-boot path: the loader FDT is the only FDT mapped by the initial
 # idmap/__pi_early_map_kernel(); the embedded blob is picked up later in
