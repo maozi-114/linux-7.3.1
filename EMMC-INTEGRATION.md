@@ -8,7 +8,7 @@
 
 枚举白名单保留 CMD0/1/2/3/7/8/9/13/16/17/18/12，允许 CMD23 普通块计数，拒绝其可靠写等高位。CMD6 只允许 write-byte、normal command set、无保留位且 BUS_WIDTH=1-bit 或 HS_TIMING=legacy；未开放其他 EXT_CSD 写。移除无必要 HS200 tuning CMD21。所有携带 MMC_DATA_WRITE 的请求被拒绝。拒绝发生在进入 sdhci_request、获取 host 锁及启动命令/数据 timer 前，以 cmd/data=-EROFS、bytes_xfered=0 调用 mmc_request_done 一次；不存在遗留 host mrq 或 timer 需要清理。request_atomic=NULL，CQE/HSQ 禁用。合法请求继续使用通用 SDHCI 锁、完成、软硬件超时路径。
 
-修复通用 sdhci_set_bus_width 在已清除 8-bit capability 后不会清遗留 SDHCI_CTRL_8BITBUS 的问题：独立回调始终同时清 4-bit/8-bit，保证 host 一位总线。分频改为 64-bit 中间量的一次向上取整，避免截断中间值低估分频；div0=source/2，其他=source/(4*div)，最大1023。实际 mux rate 来自 clk_get_rate，不伪造26MHz；1536MHz 源对应400kHz/div960、25MHz请求实际24MHz/div16。
+修复通用 sdhci_set_bus_width 在已清除 8-bit capability 后不会清遗留 SDHCI_CTRL_8BITBUS 的问题：独立回调始终同时清 4-bit/8-bit，保证 host 一位总线。进一步修复 sdhci_setup_host 会无条件重新加入 MMC_CAP_4_BIT_DATA 的缺陷：加入 SDHCI_QUIRK_FORCE_1_BIT_DATA，使正常 core 不会尝试4-bit CMD6，避免与过滤策略冲突。分频改为 64-bit 中间量的一次向上取整，避免截断中间值低估分频；div0=source/2，其他=source/(4*div)，最大1023。实际 mux rate 来自 clk_get_rate，不伪造26MHz；1536MHz 源对应400kHz/div960、25MHz请求实际24MHz/div16。
 
 保留 R11P1 spec4.00 的0x06写重定向0x00、32-bit完整写；spec>=4.10 的通用0x00 writew 同样转32-bit，块数上限65535。软件复位始终保留0x2f bit3 RST_N，不启用硬复位。电源回调不写 SDHCI power 或 SC2730；probe 新增实际 POWER_CONTROL/PRESENT_STATE 寄存器读回日志，同时记录version/ctrl2/reset/busy。该读回只反映控制器状态，不冒充SC2730电压实测。
 

@@ -268,6 +268,7 @@ static const struct sdhci_ops r11p1_ops = {
 static const struct sdhci_pltfm_data r11p1_data = {
 	.ops = &r11p1_ops,
 	.quirks = SDHCI_QUIRK_BROKEN_CARD_DETECTION |
+	SDHCI_QUIRK_FORCE_1_BIT_DATA |
 	SDHCI_QUIRK_DATA_TIMEOUT_USES_SDCLK |
 	SDHCI_QUIRK_BROKEN_DMA | SDHCI_QUIRK_BROKEN_ADMA,
 	.quirks2 = SDHCI_QUIRK2_USE_32BIT_BLK_CNT |
