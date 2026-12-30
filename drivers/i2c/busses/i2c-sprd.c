@@ -446,27 +446,20 @@ static int sprd_i2c_clk_init(struct sprd_i2c *i2c_dev)
 {
 	struct clk *clk_i2c, *clk_parent;
 
+	int ret;
+
 	clk_i2c = devm_clk_get(i2c_dev->dev, "i2c");
-	if (IS_ERR(clk_i2c)) {
-		dev_warn(i2c_dev->dev, "i2c%d can't get the i2c clock\n",
-			 i2c_dev->adap.nr);
-		clk_i2c = NULL;
-	}
-
+	if (IS_ERR(clk_i2c))
+		return dev_err_probe(i2c_dev->dev, PTR_ERR(clk_i2c), "i2c clock\n");
 	clk_parent = devm_clk_get(i2c_dev->dev, "source");
-	if (IS_ERR(clk_parent)) {
-		dev_warn(i2c_dev->dev, "i2c%d can't get the source clock\n",
-			 i2c_dev->adap.nr);
-		clk_parent = NULL;
-	}
-
-	if (clk_set_parent(clk_i2c, clk_parent))
-		i2c_dev->src_clk = clk_get_rate(clk_i2c);
-	else
-		i2c_dev->src_clk = 26000000;
-
-	dev_dbg(i2c_dev->dev, "i2c%d set source clock is %d\n",
-		i2c_dev->adap.nr, i2c_dev->src_clk);
+	if (IS_ERR(clk_parent))
+		return dev_err_probe(i2c_dev->dev, PTR_ERR(clk_parent), "source clock\n");
+	ret = clk_set_parent(clk_i2c, clk_parent);
+	if (ret)
+		return dev_err_probe(i2c_dev->dev, ret, "i2c clock parent\n");
+	i2c_dev->src_clk = clk_get_rate(clk_i2c);
+	if (!i2c_dev->src_clk)
+		return -EINVAL;
 
 	i2c_dev->clk = devm_clk_get(i2c_dev->dev, "enable");
 	if (IS_ERR(i2c_dev->clk))
@@ -632,6 +625,7 @@ static const struct dev_pm_ops sprd_i2c_pm_ops = {
 
 static const struct of_device_id sprd_i2c_of_match[] = {
 	{ .compatible = "sprd,sc9860-i2c", },
+	{ .compatible = "sprd,sharkl5-i2c", },
 	{},
 };
 MODULE_DEVICE_TABLE(of, sprd_i2c_of_match);

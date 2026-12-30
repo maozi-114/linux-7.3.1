@@ -208,3 +208,5 @@
 /include/ "uws6152-emmc-ro.dtsi"
 
 /include/ "uws6152-display.dtsi"
+
+/include/ "uws6152-touch.dtsi"

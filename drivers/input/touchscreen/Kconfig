@@ -1415,3 +1415,10 @@ config TOUCHSCREEN_HIMAX_HX83112B
 	  module will be called himax_hx83112b.
 
 endif
+
+config TOUCHSCREEN_HYN_CST9217
+	tristate "Hynitron CST9217 normal input"
+	depends on I2C && OF && GPIOLIB
+	select INPUT_MT
+	help
+	  CST9217 normal-mode touch only. No firmware update or raw access.

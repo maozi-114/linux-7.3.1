@@ -37,7 +37,8 @@ case "$PROFILE" in
       "$SRC/ci/configs/recovery-integration.config" \
       "$SRC/ci/configs/recovery-emmc-ro.config" \
       "$SRC/ci/configs/recovery-init.config" \
-      "$SRC/ci/configs/recovery-display.config"
+      "$SRC/ci/configs/recovery-display.config" \
+      "$SRC/ci/configs/recovery-touch.config"
     ;;
   *) echo "Unknown KERNEL_PROFILE: $PROFILE" >&2; exit 2 ;;
 esac

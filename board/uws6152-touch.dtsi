@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Shipping FDT: I2C3 400kHz, GPIO144 IRQ rising, GPIO145 reset low. */
+/ {
+ aliases { i2c3 = "/soc/ap-apb/i2c@70600000"; };
+};
+&{/soc/aon} {
+ touch_pinctrl: pinctrl@32450000 {
+  compatible = "sprd,sharkl5-pinctrl";
+  reg = <0 0x32450000 0 0x10000>;
+  touch_irq_pin: touch-irq {
+   pins = "SHARKL5_EXTINT0";
+   function = "func4";
+  };
+  touch_reset_pin: touch-reset {
+   pins = "SHARKL5_EXTINT1";
+   function = "func4";
+  };
+ };
+};
+&{/soc/ap-apb} {
+ touch_i2c: i2c@70600000 {
+  compatible = "sprd,sharkl5-i2c";
+  reg = <0 0x70600000 0 0x100>;
+  interrupts = <0 14 4>;
+  clock-frequency = <400000>;
+  clock-names = "enable", "i2c", "source";
+  clocks = <&ph_1b 12>, <&ph_1c 7>, <&ph_1d>;
+  #address-cells = <1>;
+  #size-cells = <0>;
+  status = "okay";
+  touchscreen@5a {
+   compatible = "hyn,cst9217";
+   reg = <0x5a>;
+   interrupt-parent = <&display_gpio>;
+   interrupts = <144 1>;
+   reset-gpios = <&display_gpio 145 1>;
+   pinctrl-names = "default";
+   pinctrl-0 = <&touch_irq_pin &touch_reset_pin>;
+   touchscreen-size-x = <410>;
+   touchscreen-size-y = <502>;
+   touchscreen-inverted-x;
+   touchscreen-inverted-y;
+   status = "okay";
+  };
+ };
+};

@@ -1013,12 +1013,12 @@ static int sprd_pinctrl_add_pins(struct sprd_pinctrl *sprd_pctl,
 			ctrl_pin++;
 		} else if (pin->type == COMMON_PIN) {
 			pin->reg = (unsigned long)sprd_pctl->base +
-				PINCTRL_REG_OFFSET + PINCTRL_REG_LEN *
+				(of_device_is_compatible(sprd_pctl->dev->of_node, "sprd,sharkl5-pinctrl") ? 0x34 : PINCTRL_REG_OFFSET) + PINCTRL_REG_LEN *
 				(i - ctrl_pin);
 			com_pin++;
 		} else if (pin->type == MISC_PIN) {
 			pin->reg = (unsigned long)sprd_pctl->base +
-				PINCTRL_REG_MISC_OFFSET + PINCTRL_REG_LEN *
+				(of_device_is_compatible(sprd_pctl->dev->of_node, "sprd,sharkl5-pinctrl") ? 0x434 : PINCTRL_REG_MISC_OFFSET) + PINCTRL_REG_LEN *
 				(i - ctrl_pin - com_pin);
 		}
 	}

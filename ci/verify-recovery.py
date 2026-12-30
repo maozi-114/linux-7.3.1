@@ -24,7 +24,9 @@ MMC_SDHCI_SPRD_R11P1_RO EFI_PARTITION REGULATOR
 SECURITY AUDIT INET SECURITY_NETWORK SECURITY_SELINUX SECURITY_SELINUX_DEVELOP
 FS_POSIX_ACL TMPFS_POSIX_ACL TMPFS_XATTR UNIX98_PTYS NETWORK_SECMARK DRM DRM_SPRD DRM_MIPI_DSI DRM_PANEL DRM_PANEL_BRIDGE
 DRM_PANEL_CHIPONE_CO5300 BACKLIGHT_CLASS_DEVICE GPIOLIB GPIO_SPRD GENERIC_PHY
-PHY_SPRD_SHARKL5_DSI DRM_GEM_DMA_HELPER DRM_KMS_HELPER'''.split()
+PHY_SPRD_SHARKL5_DSI DRM_GEM_DMA_HELPER DRM_KMS_HELPER
+INPUT INPUT_EVDEV INPUT_TOUCHSCREEN I2C I2C_SPRD TOUCHSCREEN_HYN_CST9217
+PINCTRL PINCTRL_SPRD PINCTRL_SPRD_SHARKL5 IRQ_DOMAIN GENERIC_IRQ_CHIP'''.split()
 missing = [(k, c.get('CONFIG_' + k)) for k in required if c.get('CONFIG_' + k) != 'y']
 assert not missing, missing
 for key in 'SCSI FB USB_SUPPORT MODULES EFI ACPI RANDOMIZE_BASE MMC_CQHCI MMC_HSQ PM MMC_SDHCI_SPRD'.split():
@@ -55,6 +57,35 @@ assert dtget('/soc/ap-ahb/dsi@20400000', 'compatible', 's') == 'sprd,sharkl5-dsi
 assert dtget('/soc/ap-ahb/dsi@20400000/panel@0', 'compatible', 's') == 'chipone,co5300-uws6152'
 assert dtget('/soc/aon/gpio@32070000', 'interrupts') == '0 3d 4'
 assert dtget('/soc/ap-ahb/dpu@20300000', 'assigned-clock-rates') == '16e36000 c35000'
+tbus = '/soc/ap-apb/i2c@70600000'
+touch = tbus + '/touchscreen@5a'
+assert dtget('/aliases', 'i2c3', 's') == tbus
+assert dtget(tbus, 'compatible', 's') == 'sprd,sharkl5-i2c'
+assert dtget(tbus, 'reg') == '0 70600000 0 100'
+assert dtget(tbus, 'interrupts') == '0 e 4'
+assert dtget(tbus, 'clock-frequency') == '61a80'
+assert dtget(tbus, 'clock-names', 's') == 'enable i2c source'
+assert dtget(tbus, 'clocks').split() == [
+    dtget('/soc/apapb-gate', 'phandle'), 'c',
+    dtget('/soc/clock-controller@20200000', 'phandle'), '7',
+    dtget('/ext-26m', 'phandle')]
+assert dtget(touch, 'compatible', 's') == 'hyn,cst9217'
+assert dtget(touch, 'reg') == '5a'
+assert dtget(touch, 'interrupts') == '90 1'
+assert dtget(touch, 'interrupt-parent') == dtget('/soc/aon/gpio@32070000', 'phandle')
+assert dtget(touch, 'reset-gpios').split() == [dtget('/soc/aon/gpio@32070000', 'phandle'), '91', '1']
+assert dtget(touch, 'touchscreen-size-x') == '19a'
+assert dtget(touch, 'touchscreen-size-y') == '1f6'
+for prop in ['touchscreen-inverted-x', 'touchscreen-inverted-y']:
+    dtget(touch, prop)
+assert dtget(touch, 'pinctrl-names', 's') == 'default'
+pc = '/soc/aon/pinctrl@32450000'
+assert dtget(pc, 'compatible', 's') == 'sprd,sharkl5-pinctrl'
+assert dtget(pc, 'reg') == '0 32450000 0 10000'
+assert dtget(touch, 'pinctrl-0').split() == [dtget(pc + '/touch-irq', 'phandle'), dtget(pc + '/touch-reset', 'phandle')]
+for node, pin in [('touch-irq', 'SHARKL5_EXTINT0'), ('touch-reset', 'SHARKL5_EXTINT1')]:
+    assert dtget(pc + '/' + node, 'pins', 's') == pin
+    assert dtget(pc + '/' + node, 'function', 's') == 'func4'
 w = '/soc/watchdog@322f0000' 
 assert dtget(w, 'compatible', 's') == 'sprd,sharkl5-wdt'
 assert dtget(w, 'reg') == '0 322f0000 0 10000'
