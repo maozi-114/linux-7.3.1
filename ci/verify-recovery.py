@@ -9,7 +9,7 @@ import subprocess
 config = Path(sys.argv[1])
 c = dict(line.split('=', 1) for line in config.read_text().splitlines()
          if line.startswith('CONFIG_') and '=' in line)
-required = '''ARM64 ARCH_SPRD ARM64_4K_PAGES ARM64_VA_BITS_48 ARM_PSCI_FW
+required = '''UWS6152_PRODUCT_LOG ARM64 ARCH_SPRD ARM64_4K_PAGES ARM64_VA_BITS_48 ARM_PSCI_FW
 ARM_GIC_V3 ARM_ARCH_TIMER COMMON_CLK SPRD_COMMON_CLK SPRD_SHARKL5_CLK
 MFD_SYSCON OF OF_EARLY_FLATTREE OF_RESERVED_MEM ARCH_KEEP_MEMBLOCK LIBFDT
 ARM64_RECOVERY_EMBEDDED_DTB BLK_DEV_INITRD RD_GZIP RD_LZ4 DECOMPRESS_LZ4
@@ -190,6 +190,9 @@ for marker in [b'experimental R11P1 ADMA2-32 %s:', b'DMA ready: ADMA2-32',
                b'EXT_CSD DMA: used=%u mode=ADMA2-32',
                b'ADMA2-32/V4 setup failed; no PIO fallback']:
     assert marker in b, marker
+assert 'product_log_thread' in nm
+assert b'uws6152-product-log: stopped' in b
+assert b'dropped_records=' in b
 assert b'legacy RW' in b
 assert b'diagnostic RO' in b
 assert b'R11P1 diagnostic rejected CMD%u' in b

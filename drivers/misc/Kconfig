@@ -586,4 +586,13 @@ source "drivers/misc/keba/Kconfig"
 source "drivers/misc/amd-sbi/Kconfig"
 source "drivers/misc/rp1/Kconfig"
 source "drivers/misc/issei/Kconfig"
+config UWS6152_PRODUCT_LOG
+	bool "Temporary UWS6152 recovery product printk journal"
+	depends on ARM64 && ARCH_SPRD && MMC_BLOCK && PRINTK && BLOCK
+	default n
+	help
+	  Board-specific temporary recovery diagnostic. Exclusively claims the
+	  verified existing product raw journal; never enable for normal boot.
+	  No userspace service is needed. Panic and IRQ never perform disk IO.
+
 endmenu
