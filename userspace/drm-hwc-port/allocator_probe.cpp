@@ -13,7 +13,8 @@ int main(int argc,char **argv) {
  struct utsname u{};uname(&u);printf("KERNEL %s\n",u.release);
  // LOAD ONLY: no HAL open is called; HWC open would create DRM/master threads.
  if(argc==3 && !strcmp(argv[1],"--load-only")) {
-  auto ns=android_get_exported_namespace("sphal");printf("SPHAL_NAMESPACE %s\n",ns?"present":"absent");
+  auto getns=(android_namespace_t*(*)(const char*))dlsym(RTLD_DEFAULT,"android_get_exported_namespace");
+  auto ns=getns?getns("sphal"):nullptr;printf("SPHAL_NAMESPACE %s\n",ns?"present":"absent");
   android_dlextinfo ext{};ext.flags=ANDROID_DLEXT_USE_NAMESPACE;ext.library_namespace=ns;
   void *p=ns?android_dlopen_ext(argv[2],RTLD_NOW|RTLD_LOCAL,&ext):nullptr;
   if(!p){printf("SPHAL_LOAD_ERROR %s\n",dlerror());return 21;}
