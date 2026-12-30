@@ -48,9 +48,9 @@ int main(int argc,char **argv) {
    if(prime&&ok){img_drm_buffer bo{};int imp=img_drm_import(drm,&v,&bo);printf("PRIME_ADDFB rc=%d fb=%u gem=%u\n",imp,bo.fb_id,bo.gem_handle);if(imp)fail++;int rel=img_drm_release(drm,&bo);printf("PRIME_RELEASE rc=%d\n",rel);if(rel)fail++;}
   } else {
    // Metadata only. Do not print CPU addresses, stamps or unrelated descriptors.
-   if(h && bytes==184) {
+   if(h && bytes<=256 && bytes>=16) {
     const unsigned char *p=(const unsigned char*)h;
-    for(int off: {40,44,48,52,56,60,64,68,72,84,156,164}) {
+    for(int off=16;off<(int)bytes;off+=4) {
      int x;memcpy(&x,p+off,4);printf("WORD offset=%d value=%d\n",off,x);
     }
    }
