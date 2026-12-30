@@ -1418,7 +1418,6 @@ endif
 
 config TOUCHSCREEN_HYN_CST9217
 	tristate "Hynitron CST9217 normal input"
-	depends on I2C && OF && GPIOLIB
-	select INPUT_MT
+	depends on INPUT && INPUT_TOUCHSCREEN && I2C && OF && GPIOLIB
 	help
 	  CST9217 normal-mode touch only. No firmware update or raw access.
