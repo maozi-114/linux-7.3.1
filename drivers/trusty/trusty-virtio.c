@@ -743,6 +743,7 @@ static const struct of_device_id trusty_of_match[] = {
 	{
 		.compatible = "android,trusty-virtio-v1",
 	},
+	{ } /* sentinel */
 };
 
 MODULE_DEVICE_TABLE(of, trusty_of_match);
