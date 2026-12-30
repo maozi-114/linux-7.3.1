@@ -1,0 +1,29 @@
+name: DRM HWC VNDK28 candidate
+on:
+  push:
+    branches: [drm-hwc-vndk28-candidate]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install only independent HWC dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libdrm-dev
+          curl --fail --retry 3 -L https://dl.google.com/android/repository/android-ndk-r23c-linux.zip -o /tmp/ndk.zip
+          unzip -q /tmp/ndk.zip -d /tmp
+      - name: Build and link against captured VNDK28 ABI
+        env:
+          ANDROID_NDK_HOME: /tmp/android-ndk-r23c
+        run: |
+          cd userspace/drm-hwc-port
+          python3 prepare.py
+          python3 fix_present.py
+          python3 build.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: drm-hwc-vndk28
+          path: userspace/drm-hwc-port/out
