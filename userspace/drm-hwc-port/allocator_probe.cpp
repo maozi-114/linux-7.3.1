@@ -1,0 +1,52 @@
+/* SPDX-License-Identifier: MIT */
+#include <ui/GraphicBuffer.h>
+#include <hardware/hardware.h>
+#include <hardware/hwcomposer2.h>
+#include <android/dlext.h>
+#include <dlfcn.h>
+#include <cstdio>
+#include <cstring>
+#include <sys/utsname.h>
+#include "img_import.h"
+extern "C" struct android_namespace_t *android_get_exported_namespace(const char *);
+int main(int argc,char **argv) {
+ struct utsname u{};uname(&u);printf("KERNEL %s\n",u.release);
+ // LOAD ONLY: no HAL open is called; HWC open would create DRM/master threads.
+ if(argc==3 && !strcmp(argv[1],"--load-only")) {
+  auto ns=android_get_exported_namespace("sphal");printf("SPHAL_NAMESPACE %s\n",ns?"present":"absent");
+  android_dlextinfo ext{};ext.flags=ANDROID_DLEXT_USE_NAMESPACE;ext.library_namespace=ns;
+  void *p=ns?android_dlopen_ext(argv[2],RTLD_NOW|RTLD_LOCAL,&ext):nullptr;
+  if(!p){printf("SPHAL_LOAD_ERROR %s\n",dlerror());return 21;}
+  auto m=(hw_module_t*)dlsym(p,"HMI");
+  printf("HMI %s tag=%08x api=%04x id=%s open=%s\n",m?"present":"absent",m?m->tag:0,m?m->module_api_version:0,m?m->id:"",m&&m->methods&&m->methods->open?"present":"absent");
+  int r=(!m||strcmp(m->id,HWC_HARDWARE_MODULE_ID)||!m->methods||!m->methods->open)?22:0;
+  dlclose(p);return r;
+ }
+ int fail=0;
+ const int widths[]={720,713,127};const int heights[]={1600,319,61};const int formats[]={1,2,5,4};
+ for(int i=0;i<3;i++)for(int f:formats) {
+  android::sp<android::GraphicBuffer> b=new android::GraphicBuffer(widths[i],heights[i],f,1,
+    (uint64_t)(GRALLOC_USAGE_HW_RENDER|GRALLOC_USAGE_HW_COMPOSER|GRALLOC_USAGE_HW_FB),"drm-img-abi-probe");
+  int r=b->initCheck();printf("ALLOC w=%d h=%d format=%d status=%d stride=%u\n",widths[i],heights[i],f,r,b->getStride());
+  if(r){fail++;continue;}
+  auto h=b->handle;img_drm_layout v{};
+  size_t bytes=h?(sizeof(native_handle_t)+4*(h->numFds+h->numInts)):0;
+  r=img_drm_decode(h,bytes,1,&v);
+  printf("HANDLE version=%d fds=%d ints=%d bytes=%zu decode=%d\n",h?h->version:0,h?h->numFds:0,h?h->numInts:0,bytes,r);
+  if(!r) {
+   printf("LAYOUT w=%u h=%u fmt=%u fourcc=%08x pitch=%u pixel_stride=%u offset=%u usage=%llx fd=%d\n",v.width,v.height,v.hal_format,v.format,v.pitch,v.pixel_stride,v.offset,(unsigned long long)v.usage,v.dma_buf_fd);
+   bool ok=v.width==(unsigned)widths[i]&&v.height==(unsigned)heights[i]&&v.hal_format==(unsigned)f&&v.pixel_stride==b->getStride();
+   printf("ABI_COMPARE %s\n",ok?"PASS":"FAIL");if(!ok)fail++;
+  } else {
+   // Metadata only. Do not print CPU addresses, stamps or unrelated descriptors.
+   if(h && bytes==184) {
+    const unsigned char *p=(const unsigned char*)h;
+    for(int off: {40,44,48,52,56,60,64,68,72,84,156,164}) {
+     int x;memcpy(&x,p+off,4);printf("WORD offset=%d value=%d\n",off,x);
+    }
+   }
+   fail++;
+  }
+ }
+ printf("RESULT failures=%d\n",fail);return fail?1:0;
+}

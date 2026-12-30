@@ -31,3 +31,5 @@ cmd+=['-l:'+('lib'+n+'.so') for n in libs];cmd+=['-l:libc++.so','-o',str(O/'hwco
 subprocess.run(cmd,check=True)
 subprocess.run([str(tool/'llvm-readelf'),'-d','-Ws',str(O/'hwcomposer.drm_img.so')],stdout=(O/'elf.txt').open('w'),check=True)
 print('BUILT',O/'hwcomposer.drm_img.so')
+probe=[cxx,*flags,'-std=c++14',str(D/'allocator_probe.cpp'),str(O/'img_import.o'),'-nostdlib++','-Wl,--no-undefined','-L'+str(D/'device-libs'),'-l:libui.so','-l:libutils.so','-l:libc++.so','-l:libdrm.so','-ldl','-o',str(O/'allocator_probe')]
+subprocess.run(probe,check=True)
