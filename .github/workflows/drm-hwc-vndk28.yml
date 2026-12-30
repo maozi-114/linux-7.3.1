@@ -8,12 +8,20 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: userspace/drm-hwc-port
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/android-ndk-r23c
+          key: drm-hwc-ndk-r23c
       - name: Install only independent HWC dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y libdrm-dev
-          curl --fail --retry 3 -L https://dl.google.com/android/repository/android-ndk-r23c-linux.zip -o /tmp/ndk.zip
-          unzip -q /tmp/ndk.zip -d /tmp
+          if [ ! -d /tmp/android-ndk-r23c ]; then
+            curl --fail --retry 3 -L https://dl.google.com/android/repository/android-ndk-r23c-linux.zip -o /tmp/ndk.zip
+            unzip -q /tmp/ndk.zip -d /tmp
+          fi
       - name: Build and link against captured VNDK28 ABI
         env:
           ANDROID_NDK_HOME: /tmp/android-ndk-r23c

@@ -13,6 +13,9 @@ shim=O/'include/drm';shim.mkdir(parents=True,exist_ok=True)
 for p in Path('/usr/include/libdrm').glob('*.h'):
  q=shim/p.name
  if not q.exists():q.symlink_to(p)
+for name in ['xf86drm.h','xf86drmMode.h']:
+ q=O/'include'/name
+ if not q.exists():q.symlink_to(Path('/usr/include')/name)
 flags+=['-I'+str(O/'include')]
 src=[D/'candidate/drmhwctwo.cpp']
 for folder in ['compositor','drm','utils']:src+=sorted((D/'candidate'/folder).glob('*.cpp'))
