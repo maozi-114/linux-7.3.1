@@ -1,0 +1,45 @@
+/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
+/* Running 4.14 DT + debugfs GPIO + IRQ evidence: no AP GPIO substitute. */
+&{/soc/aon/spi@32100000/pmic@0} {
+	pmic_key_eic: gpio@280 {
+		compatible = "sprd,sc2730-eic";
+		reg = <0x280>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+		interrupts = <4 4>;
+	};
+};
+&{/soc/aon} {
+	key_eic_async: gpio@320200a0 {
+		compatible = "sprd,sharkl5-eic-async";
+		reg = <0 0x320200a0 0 0x20>, <0 0x320300a0 0 0x20>,
+		      <0 0x322300a0 0 0x20>, <0 0x322700a0 0 0x20>;
+		interrupts = <0 72 4>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+	};
+};
+/ {
+	gpio-keys {
+		compatible = "gpio-keys";
+		key-power {
+			label = "Power Key";
+			linux,code = <116>;
+			gpios = <&pmic_key_eic 1 1>;
+			debounce-interval = <2>;
+			wakeup-source;
+		};
+		key-ai {
+			label = "Ai Key";
+			linux,code = <67>;
+			gpios = <&key_eic_async 2 1>;
+			debounce-interval = <2>;
+			/* Standard gpio-keys both-edge IRQ replaces old vendor polling. */
+			wakeup-source;
+		};
+	};
+};

@@ -26,7 +26,10 @@ FS_POSIX_ACL TMPFS_POSIX_ACL TMPFS_XATTR UNIX98_PTYS NETWORK_SECMARK DRM DRM_SPR
 DRM_PANEL_CHIPONE_CO5300 BACKLIGHT_CLASS_DEVICE GPIOLIB GPIO_SPRD GENERIC_PHY
 PHY_SPRD_SHARKL5_DSI DRM_GEM_DMA_HELPER DRM_KMS_HELPER
 INPUT INPUT_EVDEV INPUT_TOUCHSCREEN I2C I2C_SPRD TOUCHSCREEN_HYN_CST9217
-PINCTRL PINCTRL_SPRD PINCTRL_SPRD_SHARKL5 IRQ_DOMAIN GPIOLIB_IRQCHIP'''.split()
+PINCTRL PINCTRL_SPRD PINCTRL_SPRD_SHARKL5 IRQ_DOMAIN GPIOLIB_IRQCHIP
+INPUT_KEYBOARD KEYBOARD_GPIO GPIO_EIC_SPRD MFD_SC27XX_PMIC GPIO_PMIC_EIC_SPRD
+EXT4_FS EXT4_FS_SECURITY CGROUPS NAMESPACES SECCOMP SECCOMP_FILTER
+ANDROID_BINDER_IPC IKCONFIG IKCONFIG_PROC'''.split()
 missing = [(k, c.get('CONFIG_' + k)) for k in required if c.get('CONFIG_' + k) != 'y']
 assert not missing, missing
 for key in 'SCSI FB USB_SUPPORT MODULES EFI ACPI RANDOMIZE_BASE MMC_CQHCI MMC_HSQ PM MMC_SDHCI_SPRD'.split():
@@ -52,6 +55,19 @@ dtb = (a / 'uws6152-recovery.dtb').read_bytes()
 def dtget(path, prop, kind='x'):
     return subprocess.check_output(['fdtget', '-t', kind,
         str(a / 'uws6152-recovery.dtb'), path, prop], text=True).strip()
+ke = '/soc/aon/spi@32100000/pmic@0/gpio@280'
+ka = '/soc/aon/gpio@320200a0'
+assert dtget(ke, 'compatible', 's') == 'sprd,sc2730-eic'
+assert dtget(ke, 'reg') == '280'
+assert dtget(ke, 'interrupts') == '4 4'
+assert dtget(ka, 'compatible', 's') == 'sprd,sharkl5-eic-async'
+assert dtget(ka, 'reg') == '0 320200a0 0 20 0 320300a0 0 20 0 322300a0 0 20 0 322700a0 0 20'
+assert dtget(ka, 'interrupts') == '0 48 4'
+for key, ctl, pin, code in [('key-power', ke, '1', '74'), ('key-ai', ka, '2', '43')]:
+    kp = '/gpio-keys/' + key
+    assert dtget(kp, 'gpios').split() == [dtget(ctl, 'phandle'), pin, '1']
+    assert dtget(kp, 'linux,code') == code
+    assert dtget(kp, 'debounce-interval') == '2'
 assert dtget('/soc/ap-ahb/dpu@20300000', 'compatible', 's') == 'sprd,sharkl5-dpu-lite-r2p0'
 assert dtget('/soc/ap-ahb/dsi@20400000', 'compatible', 's') == 'sprd,sharkl5-dsi-host'
 assert dtget('/soc/ap-ahb/dsi@20400000/panel@0', 'compatible', 's') == 'chipone,co5300-uws6152'

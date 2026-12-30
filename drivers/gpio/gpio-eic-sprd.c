@@ -54,7 +54,7 @@
  * The digital-chip EIC controller can support maximum 3 banks, and each bank
  * contains 8 EICs.
  */
-#define SPRD_EIC_MAX_BANK		3
+#define SPRD_EIC_MAX_BANK		4
 #define SPRD_EIC_PER_BANK_NR		8
 #define SPRD_EIC_DATA_MASK		GENMASK(7, 0)
 #define SPRD_EIC_BIT(x)			((x) & (SPRD_EIC_PER_BANK_NR - 1))
@@ -701,6 +701,10 @@ static int sprd_eic_probe(struct platform_device *pdev)
 }
 
 static const struct of_device_id sprd_eic_of_match[] = {
+	{
+		.compatible = "sprd,sharkl5-eic-async",
+		.data = &sc9860_eic_async_data,
+	},
 	{
 		.compatible = "sprd,sc9860-eic-debounce",
 		.data = &sc9860_eic_dbnc_data,

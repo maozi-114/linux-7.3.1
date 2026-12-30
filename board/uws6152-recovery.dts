@@ -210,3 +210,5 @@
 /include/ "uws6152-display.dtsi"
 
 /include/ "uws6152-touch.dtsi"
+
+/include/ "uws6152-keys.dtsi"
