@@ -34,7 +34,7 @@ NAMESPACES SECCOMP SECCOMP_FILTER
 ANDROID_BINDER_IPC IKCONFIG IKCONFIG_PROC F2FS_FS F2FS_FS_XATTR F2FS_FS_SECURITY
 FS_ENCRYPTION FS_ENCRYPTION_INLINE_CRYPT BLK_INLINE_ENCRYPTION
 BLK_INLINE_ENCRYPTION_FALLBACK FS_VERITY QUOTA QFMT_V2 FUSE_FS MD BLK_DEV_DM
-CRYPTO_AES CRYPTO_CBC CRYPTO_CTS CRYPTO_XTS'''.split()
+TRUSTY TRUSTY_VIRTIO TRUSTY_VIRTIO_IPC VIRTIO_MENU VIRTIO CRYPTO_AES CRYPTO_CBC CRYPTO_CTS CRYPTO_XTS'''.split()
 missing = [(k, c.get('CONFIG_' + k)) for k in required if c.get('CONFIG_' + k) != 'y']
 assert not missing, missing
 for key in 'SCSI FB USB_SUPPORT MODULES EFI ACPI RANDOMIZE_BASE MMC_CQHCI MMC_HSQ PM MMC_SDHCI_SPRD'.split():
@@ -63,7 +63,11 @@ dtb = (a / 'uws6152-recovery.dtb').read_bytes()
 def dtget(path, prop, kind='x'):
     return subprocess.check_output(['fdtget', '-t', kind,
         str(a / 'uws6152-recovery.dtb'), path, prop], text=True).strip()
-ke = '/soc/aon/spi@32100000/pmic@0/gpio@280'
+assert dtget('/trusty', 'compatible', 's') == 'android,trusty-smc-v1'
+assert dtget('/trusty/irq', 'compatible', 's') == 'android,trusty-irq-v1'
+assert dtget('/trusty/virtio', 'compatible', 's') == 'android,trusty-virtio-v1'
+assert dtget('/trusty/irq', 'interrupt-ranges') == '10 1f 0 20 df 1'
+ke = '/soc/aon/spi@32100000/pmic@0/gpio@280' 
 ka = '/soc/aon/gpio@320200a0'
 assert dtget(ke, 'compatible', 's') == 'sprd,sc2730-eic'
 assert dtget(ke, 'reg') == '280'
@@ -164,7 +168,7 @@ assert nm['__init_end'] <= nm['__recovery_dtb_start'], \
 assert image_size == nm['_end'] - base
 # libfdt.h implements fdt_setprop() as a static inline wrapper around
 # fdt_setprop_namelen(); only the out-of-line implementation must be linked.
-for key in ['fdt_open_into', 'fdt_setprop_namelen', 'fdt_pack', 'r11p1_probe', 'mmc_init_card']:
+for key in ['trusty_probe', 'trusty_irq_probe', 'trusty_encode_page_info', 'trusty_virtio_probe', 'tipc_virtio_probe', 'tipc_ioctl', 'fdt_open_into', 'fdt_setprop_namelen', 'fdt_pack', 'r11p1_probe', 'mmc_init_card']:
     assert key in nm, key
 # Early-boot path: the loader FDT is the only FDT mapped by the initial
 # idmap/__pi_early_map_kernel(); the embedded blob is picked up later in

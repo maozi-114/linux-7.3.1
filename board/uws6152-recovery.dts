@@ -199,6 +199,17 @@
 		device_type = "memory";
 		phandle = <0xc3>;
 	};
+	/* Real SMC/virtio endpoints from the running vendor DT. GICv3 SGI 13
+	 * is mapped by the driver through the modern GIC IRQ domain. */
+	trusty {
+		compatible = "android,trusty-smc-v1";
+		irq {
+			compatible = "android,trusty-irq-v1";
+			interrupt-templates = <&ph_1 1 1 0 &ph_1 1 0 0>;
+			interrupt-ranges = <16 31 0 32 223 1>;
+		};
+		virtio { compatible = "android,trusty-virtio-v1"; };
+	};
 };
 
 /include/ "uws6152-pmic-restart.dtsi"

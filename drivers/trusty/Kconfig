@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0
+menuconfig TRUSTY
+	bool "Legacy Trusty SMC transport"
+	depends on ARM64 && OF && SMP
+	select VIRTIO_MENU
+	select VIRTIO
+	help
+	  Original Unisoc Trusty SMC v1 shared-memory and IRQ transport.
+
+if TRUSTY
+config TRUSTY_VIRTIO
+	bool "Trusty virtio transport"
+	default y
+config TRUSTY_VIRTIO_IPC
+	bool "Trusty IPC character device"
+	depends on TRUSTY_VIRTIO
+	default y
+endif
