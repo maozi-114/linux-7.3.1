@@ -4,6 +4,9 @@
  */
 
 #include <linux/component.h>
+#include <linux/clk.h>
+#include <linux/dma-mapping.h>
+#include <linux/mfd/syscon.h>
 #include <linux/delay.h>
 #include <linux/dma-buf.h>
 #include <linux/io.h>
@@ -401,12 +404,35 @@ static void sprd_dpu_flip(struct sprd_dpu *dpu)
 	}
 }
 
+static int sharkl5_dpu_power(struct sprd_dpu *dpu)
+{
+ int ret;
+ ret = clk_bulk_prepare_enable(3, dpu->clocks);
+ if (ret) return ret;
+ dpu->clocks_on = true;
+ ret = regmap_update_bits(dpu->syscon, 0x4, BIT(1), BIT(1));
+ if (ret) return ret;
+ udelay(10);
+ ret = regmap_update_bits(dpu->syscon, 0x4, BIT(1), 0);
+ if (ret) return ret;
+ return regmap_update_bits(dpu->syscon, 0xbc, 0xff, 0xcf);
+}
+
 static void sprd_dpu_init(struct sprd_dpu *dpu)
 {
 	struct dpu_context *ctx = &dpu->ctx;
 	u32 int_mask = 0;
 
-	writel(0x00, ctx->base + REG_BG_COLOR);
+	if (dpu->data && dpu->data->sharkl5) {
+  int i;
+  writel(0, ctx->base + REG_DPU_CFG0);
+  writel(0x0044aadc, ctx->base + 0x0c);
+  writel(0x14002, ctx->base + 0x10);
+  for (i = 0; i < 8; i++)
+   layer_reg_wr(ctx, REG_LAY_CTRL, 0, i);
+  ctx->stopped = true;
+ }
+ writel(0x00, ctx->base + REG_BG_COLOR);
 	writel(0x00, ctx->base + REG_MMU_EN);
 	writel(0x00, ctx->base + REG_MMU_PPN1);
 	writel(0xffff, ctx->base + REG_MMU_RANGE1);
@@ -641,6 +667,7 @@ static void sprd_crtc_atomic_enable(struct drm_crtc *crtc,
 	struct sprd_dpu *dpu = to_sprd_crtc(crtc);
 
 	sprd_dpu_init(dpu);
+ if (dpu->data && dpu->data->sharkl5) sprd_dpi_init(dpu);
 
 	drm_crtc_vblank_on(&dpu->base);
 }
@@ -770,13 +797,20 @@ static irqreturn_t sprd_dpu_isr(int irq, void *data)
 		wake_up_interruptible_all(&ctx->wait_queue);
 	}
 
-	if (reg_val & BIT_DPU_INT_VSYNC)
+	if ((reg_val & BIT_DPU_INT_VSYNC) ||
+     (dpu->data && dpu->data->sharkl5 && (reg_val & BIT_DPU_INT_TE)))
 		drm_crtc_handle_vblank(&dpu->base);
 
 	writel(reg_val, ctx->base + REG_DPU_INT_CLR);
 	dpu_reg_clr(ctx, REG_DPU_INT_EN, int_mask);
 
 	return IRQ_HANDLED;
+}
+
+static void sharkl5_dpu_clocks_off(void *data)
+{
+ struct sprd_dpu *dpu = data;
+ if (dpu->clocks_on) clk_bulk_disable_unprepare(3, dpu->clocks);
 }
 
 static int sprd_dpu_context_init(struct sprd_dpu *dpu,
@@ -786,7 +820,21 @@ static int sprd_dpu_context_init(struct sprd_dpu *dpu,
 	struct dpu_context *ctx = &dpu->ctx;
 	int ret;
 
-	ctx->base = devm_platform_ioremap_resource(pdev, 0);
+ dpu->data = of_device_get_match_data(dev);
+ if (dpu->data && dpu->data->sharkl5) {
+  dpu->clocks[0].id = "bus";
+  dpu->clocks[1].id = "core";
+  dpu->clocks[2].id = "dpi";
+  ret = devm_clk_bulk_get(dev, 3, dpu->clocks);
+  if (ret) return ret;
+  dpu->syscon = syscon_regmap_lookup_by_phandle(dev->of_node, "sprd,syscon");
+  if (IS_ERR(dpu->syscon)) return PTR_ERR(dpu->syscon);
+  ret = sharkl5_dpu_power(dpu);
+  if (ret) { sharkl5_dpu_clocks_off(dpu); return ret; }
+  ret = devm_add_action_or_reset(dev, sharkl5_dpu_clocks_off, dpu);
+  if (ret) return ret;
+ }
+ ctx->base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(ctx->base)) {
 		dev_err(dev, "failed to map dpu registers\n");
 		return PTR_ERR(ctx->base);
@@ -841,7 +889,10 @@ static const struct component_ops dpu_component_ops = {
 	.bind = sprd_dpu_bind,
 };
 
+static const struct sprd_dpu_data sharkl5_dpu_data = { .sharkl5 = true };
+
 static const struct of_device_id dpu_match_table[] = {
+ { .compatible = "sprd,sharkl5-dpu-lite-r2p0", .data = &sharkl5_dpu_data },
 	{ .compatible = "sprd,sharkl3-dpu" },
 	{ /* sentinel */ },
 };

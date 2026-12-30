@@ -1,0 +1,9 @@
+config PHY_SPRD_SHARKL5_DSI
+	tristate "SharkL5 Megacores DSI D-PHY"
+	depends on ARCH_SPRD || COMPILE_TEST
+	depends on OF
+	select GENERIC_PHY
+	select MFD_SYSCON
+	select REGMAP
+	help
+	  DSI PHY for UMS312/SharkL5. Initial validated profile is 368 Mbps.

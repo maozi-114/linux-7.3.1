@@ -5,6 +5,8 @@
  */
 
 #include <linux/bitops.h>
+#include <linux/clk.h>
+#include <linux/of.h>
 #include <linux/gpio/driver.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
@@ -223,7 +225,11 @@ static int sprd_gpio_probe(struct platform_device *pdev)
 	struct gpio_irq_chip *irq;
 	struct sprd_gpio *sprd_gpio;
 
-	sprd_gpio = devm_kzalloc(&pdev->dev, sizeof(*sprd_gpio), GFP_KERNEL);
+ if (of_device_is_compatible(pdev->dev.of_node, "sprd,sharkl5-gpio")) {
+  struct clk *clk = devm_clk_get_enabled(&pdev->dev, "enable");
+  if (IS_ERR(clk)) return PTR_ERR(clk);
+ }
+ sprd_gpio = devm_kzalloc(&pdev->dev, sizeof(*sprd_gpio), GFP_KERNEL);
 	if (!sprd_gpio)
 		return -ENOMEM;
 
@@ -262,6 +268,7 @@ static int sprd_gpio_probe(struct platform_device *pdev)
 
 static const struct of_device_id sprd_gpio_of_match[] = {
 	{ .compatible = "sprd,sc9860-gpio", },
+ { .compatible = "sprd,sharkl5-gpio", },
 	{ /* end of list */ }
 };
 MODULE_DEVICE_TABLE(of, sprd_gpio_of_match);

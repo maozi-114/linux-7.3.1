@@ -22,10 +22,12 @@ SPRD_WATCHDOG WATCHDOG_HANDLE_BOOT_ENABLED WATCHDOG_SYSFS
 BLOCK MMC MMC_BLOCK MMC_SDHCI MMC_SDHCI_PLTFM MMC_SDHCI_IO_ACCESSORS
 MMC_SDHCI_SPRD_R11P1_RO EFI_PARTITION REGULATOR
 SECURITY AUDIT INET SECURITY_NETWORK SECURITY_SELINUX SECURITY_SELINUX_DEVELOP
-FS_POSIX_ACL TMPFS_POSIX_ACL TMPFS_XATTR UNIX98_PTYS NETWORK_SECMARK'''.split()
+FS_POSIX_ACL TMPFS_POSIX_ACL TMPFS_XATTR UNIX98_PTYS NETWORK_SECMARK DRM DRM_SPRD DRM_MIPI_DSI DRM_PANEL DRM_PANEL_BRIDGE
+DRM_PANEL_CHIPONE_CO5300 BACKLIGHT_CLASS_DEVICE GPIOLIB GPIO_SPRD GENERIC_PHY
+PHY_SPRD_SHARKL5_DSI DRM_GEM_DMA_HELPER DRM_KMS_HELPER'''.split()
 missing = [(k, c.get('CONFIG_' + k)) for k in required if c.get('CONFIG_' + k) != 'y']
 assert not missing, missing
-for key in 'SCSI DRM FB USB_SUPPORT MODULES EFI ACPI RANDOMIZE_BASE MMC_CQHCI MMC_HSQ PM MMC_SDHCI_SPRD'.split():
+for key in 'SCSI FB USB_SUPPORT MODULES EFI ACPI RANDOMIZE_BASE MMC_CQHCI MMC_HSQ PM MMC_SDHCI_SPRD'.split():
     assert c.get('CONFIG_' + key, 'n') == 'n', key
 assert c['CONFIG_ARM64_RECOVERY_DTB_PATH'] == '"board/uws6152-recovery.dtb"'
 assert c['CONFIG_LSM'] == '"selinux"'
@@ -48,7 +50,12 @@ dtb = (a / 'uws6152-recovery.dtb').read_bytes()
 def dtget(path, prop, kind='x'):
     return subprocess.check_output(['fdtget', '-t', kind,
         str(a / 'uws6152-recovery.dtb'), path, prop], text=True).strip()
-w = '/soc/watchdog@322f0000'
+assert dtget('/soc/ap-ahb/dpu@20300000', 'compatible', 's') == 'sprd,sharkl5-dpu-lite-r2p0'
+assert dtget('/soc/ap-ahb/dsi@20400000', 'compatible', 's') == 'sprd,sharkl5-dsi-host'
+assert dtget('/soc/ap-ahb/dsi@20400000/panel@0', 'compatible', 's') == 'chipone,co5300-uws6152'
+assert dtget('/soc/aon/gpio@32070000', 'interrupts') == '0 3d 4'
+assert dtget('/soc/ap-ahb/dpu@20300000', 'assigned-clock-rates') == '16e36000 c35000'
+w = '/soc/watchdog@322f0000' 
 assert dtget(w, 'compatible', 's') == 'sprd,sharkl5-wdt'
 assert dtget(w, 'reg') == '0 322f0000 0 10000'
 assert dtget(w, 'interrupts') == '0 4f 4'

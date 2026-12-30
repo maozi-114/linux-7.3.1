@@ -4,6 +4,7 @@
  */
 
 #include <linux/component.h>
+#include <linux/of.h>
 #include <linux/dma-mapping.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -73,6 +74,10 @@ static int sprd_drm_bind(struct device *dev)
 		return PTR_ERR(sprd);
 
 	drm = &sprd->drm;
+ if (of_device_is_compatible(dev->of_node, "sprd,sharkl5-display-subsystem")) {
+  ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+  if (ret) return ret;
+ }
 	platform_set_drvdata(pdev, drm);
 
 	ret = drmm_mode_config_init(drm);
@@ -154,6 +159,7 @@ static void sprd_drm_shutdown(struct platform_device *pdev)
 
 static const struct of_device_id drm_match_table[] = {
 	{ .compatible = "sprd,display-subsystem", },
+ { .compatible = "sprd,sharkl5-display-subsystem", },
 	{ /* sentinel */ },
 };
 MODULE_DEVICE_TABLE(of, drm_match_table);

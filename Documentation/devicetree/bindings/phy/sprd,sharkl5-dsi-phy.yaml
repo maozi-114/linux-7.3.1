@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause)
+%YAML 1.2
+---
+$id: http://devicetree.org/schemas/phy/sprd,sharkl5-dsi-phy.yaml#
+$schema: http://devicetree.org/meta-schemas/core.yaml#
+title: Unisoc SharkL5 Megacores MIPI DSI D-PHY
+maintainers:
+  - Linux port maintainers <linux-kernel@vger.kernel.org>
+description: |
+  PHY PPI and test registers share the DSI host register range. A consumer
+  must delegate PHY register access to this provider and enable the DSI
+  AP AHB clock before calling phy_power_on. Initial profile is 368 Mbps,
+  one lane. Both syscon properties contain register offset and bit mask.
+properties:
+  compatible:
+    const: sprd,sharkl5-dsi-phy
+  reg:
+    maxItems: 1
+  '#phy-cells':
+    const: 0
+  sprd,enable-syscon:
+    $ref: /schemas/types.yaml#/definitions/phandle-array
+    items:
+      - items:
+          - description: AP AHB syscon
+          - description: Register offset
+          - description: Enable bit mask
+  sprd,power-syscon:
+    $ref: /schemas/types.yaml#/definitions/phandle-array
+    items:
+      - items:
+          - description: PMU APB syscon
+          - description: Register offset
+          - description: Power-down bit mask
+required:
+  - compatible
+  - reg
+  - '#phy-cells'
+  - sprd,enable-syscon
+  - sprd,power-syscon
+additionalProperties: false

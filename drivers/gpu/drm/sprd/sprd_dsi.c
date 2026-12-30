@@ -4,6 +4,8 @@
  */
 
 #include <linux/component.h>
+#include <linux/mfd/syscon.h>
+#include <drm/drm_atomic_state_helper.h>
 #include <linux/module.h>
 #include <linux/of.h>
 #include <linux/platform_device.h>
@@ -389,7 +391,7 @@ static u32 fmt_to_coding(u32 fmt)
 static void sprd_dsi_init(struct dsi_context *ctx)
 {
 	struct sprd_dsi *dsi = container_of(ctx, struct sprd_dsi, ctx);
-	u32 byte_clk = dsi->slave->hs_rate / 8;
+	u32 byte_clk = dsi->slave->hs_rate / ((dsi->data && dsi->data->sharkl5) ? 8000 : 8);
 	u16 data_hs2lp, data_lp2hs, clk_hs2lp, clk_lp2hs;
 	u16 max_rd_time;
 	int div;
@@ -406,7 +408,8 @@ static void sprd_dsi_init(struct dsi_context *ctx)
 	dsi_reg_up(ctx, VIRTUAL_CHANNEL_ID, VIDEO_PKT_VCID, 0);
 	dsi_reg_up(ctx, VIRTUAL_CHANNEL_ID, GEN_RX_VCID, 0);
 
-	div = DIV_ROUND_UP(byte_clk, dsi->slave->lp_rate);
+	div = DIV_ROUND_UP(byte_clk, dsi->slave->lp_rate /
+  ((dsi->data && dsi->data->sharkl5) ? 1000 : 1));
 	writel(div, ctx->base + TX_ESC_CLK_CONFIG);
 
 	max_rd_time = ns_to_cycle(ctx->max_rd_time, byte_clk);
@@ -448,7 +451,7 @@ static int sprd_dsi_dpi_video(struct dsi_context *ctx)
 {
 	struct sprd_dsi *dsi = container_of(ctx, struct sprd_dsi, ctx);
 	struct videomode *vm = &ctx->vm;
-	u32 byte_clk = dsi->slave->hs_rate / 8;
+	u32 byte_clk = dsi->slave->hs_rate / ((dsi->data && dsi->data->sharkl5) ? 8000 : 8);
 	u16 bpp_x100;
 	u16 video_size;
 	u32 ratio_x1000;
@@ -787,6 +790,83 @@ static void sprd_dsi_encoder_mode_set(struct drm_encoder *encoder,
 	drm_display_mode_to_videomode(adj_mode, &dsi->ctx.vm);
 }
 
+struct sharkl5_dsi_bridge { struct drm_bridge bridge; struct sprd_dsi *dsi; };
+
+static int sharkl5_dsi_prepare(struct sprd_dsi *dsi)
+{
+ union phy_configure_opts opts = { 0 };
+ int ret;
+ if (dsi->ready) return 0;
+ ret = clk_prepare_enable(dsi->bus);
+ if (ret) return ret;
+ ret = regmap_update_bits(dsi->syscon, 4, BIT(0), BIT(0));
+ if (ret) goto clock_off;
+ udelay(10);
+ ret = regmap_update_bits(dsi->syscon, 4, BIT(0), 0);
+ if (ret) goto clock_off;
+ sprd_dsi_init(&dsi->ctx);
+ if (dsi->ctx.work_mode == DSI_MODE_VIDEO)
+  ret = sprd_dsi_dpi_video(&dsi->ctx);
+ else { sprd_dsi_edpi_video(&dsi->ctx); ret = 0; }
+ if (ret) goto clock_off;
+ opts.mipi_dphy.hs_clk_rate = dsi->slave->hs_rate;
+ opts.mipi_dphy.lanes = dsi->slave->lanes;
+ ret = phy_init(dsi->phy);
+ if (ret) goto clock_off;
+ ret = phy_configure(dsi->phy, &opts);
+ if (ret) goto phy_exit;
+ ret = phy_power_on(dsi->phy);
+ if (ret) goto phy_exit;
+ /* DCS init uses command mode; select streaming mode only at enable. */
+ sprd_dsi_set_work_mode(&dsi->ctx, DSI_MODE_CMD);
+ /* Vendor CMD_MODE_CFG LP selects occupy bits 8..19. */
+ dsi_reg_up(&dsi->ctx, CMD_MODE_CFG, GENMASK(14, 8) | GENMASK(19, 16) | BIT(24),
+            GENMASK(14, 8) | GENMASK(19, 16) | BIT(24));
+ dsi->ready = true;
+ return 0;
+phy_exit:
+ phy_exit(dsi->phy);
+clock_off:
+ clk_disable_unprepare(dsi->bus);
+ return ret;
+}
+
+static void sharkl5_bridge_pre_enable(struct drm_bridge *bridge,
+                                     struct drm_atomic_commit *state)
+{
+ struct sprd_dsi *dsi = container_of(bridge, struct sharkl5_dsi_bridge, bridge)->dsi;
+ int ret = sharkl5_dsi_prepare(dsi);
+ if (ret) drm_err(dsi->drm, "SharkL5 DSI prepare failed: %d\n", ret);
+}
+
+static void sharkl5_bridge_post_disable(struct drm_bridge *bridge,
+                                       struct drm_atomic_commit *state)
+{
+ struct sprd_dsi *dsi = container_of(bridge, struct sharkl5_dsi_bridge, bridge)->dsi;
+ if (!dsi->ready) return;
+ phy_power_off(dsi->phy);
+ phy_exit(dsi->phy);
+ sprd_dsi_fini(&dsi->ctx);
+ clk_disable_unprepare(dsi->bus);
+ dsi->ready = false;
+}
+
+static int sharkl5_bridge_attach(struct drm_bridge *bridge,
+ struct drm_encoder *encoder, enum drm_bridge_attach_flags flags)
+{
+ struct sprd_dsi *dsi = container_of(bridge, struct sharkl5_dsi_bridge, bridge)->dsi;
+ return drm_bridge_attach(encoder, dsi->panel_bridge, bridge, flags);
+}
+
+static const struct drm_bridge_funcs sharkl5_bridge_funcs = {
+ .attach = sharkl5_bridge_attach,
+ .atomic_pre_enable = sharkl5_bridge_pre_enable,
+ .atomic_post_disable = sharkl5_bridge_post_disable,
+ .atomic_duplicate_state = drm_atomic_helper_bridge_duplicate_state,
+ .atomic_destroy_state = drm_atomic_helper_bridge_destroy_state,
+ .atomic_create_state = drm_atomic_helper_bridge_create_state,
+};
+
 static void sprd_dsi_encoder_enable(struct drm_encoder *encoder)
 {
 	struct sprd_dsi *dsi = encoder_to_dsi(encoder);
@@ -798,8 +878,18 @@ static void sprd_dsi_encoder_enable(struct drm_encoder *encoder)
 		return;
 	}
 
-	sprd_dsi_init(ctx);
-	if (ctx->work_mode == DSI_MODE_VIDEO)
+if (dsi->data && dsi->data->sharkl5) {
+  if (!dsi->ready) return;
+  sprd_dsi_set_work_mode(ctx, ctx->work_mode);
+  sprd_dsi_state_reset(ctx);
+  dsi_reg_up(ctx, PHY_CLK_LANE_LP_CTRL, PHY_CLKLANE_TX_REQ_HS,
+             PHY_CLKLANE_TX_REQ_HS);
+  sprd_dpu_run(dpu);
+  ctx->enabled = true;
+  return;
+ }
+ sprd_dsi_init(ctx);
+ if (ctx->work_mode == DSI_MODE_VIDEO)
 		sprd_dsi_dpi_video(ctx);
 	else
 		sprd_dsi_edpi_video(ctx);
@@ -835,8 +925,12 @@ static void sprd_dsi_encoder_disable(struct drm_encoder *encoder)
 		return;
 	}
 
-	sprd_dpu_stop(dpu);
-	sprd_dphy_fini(ctx);
+sprd_dpu_stop(dpu);
+ if (dsi->data && dsi->data->sharkl5) {
+  ctx->enabled = false;
+  return; /* panel sleep commands precede PHY teardown in post_disable */
+ }
+ sprd_dphy_fini(ctx);
 	sprd_dsi_fini(ctx);
 
 	ctx->enabled = false;
@@ -889,7 +983,18 @@ static int sprd_dsi_bridge_init(struct sprd_dsi *dsi,
 	if (IS_ERR(dsi->panel_bridge))
 		return PTR_ERR(dsi->panel_bridge);
 
-	ret = drm_bridge_attach(&dsi->encoder, dsi->panel_bridge, NULL, 0);
+	if (dsi->data && dsi->data->sharkl5) {
+  struct sharkl5_dsi_bridge *b;
+  b = devm_drm_bridge_alloc(dev, struct sharkl5_dsi_bridge, bridge,
+                            &sharkl5_bridge_funcs);
+  if (IS_ERR(b)) return PTR_ERR(b);
+  b->dsi = dsi;
+  dsi->host_bridge = &b->bridge;
+  ret = devm_drm_bridge_add(dev, dsi->host_bridge);
+  if (ret) return ret;
+  ret = drm_bridge_attach(&dsi->encoder, dsi->host_bridge, NULL, 0);
+ } else
+  ret = drm_bridge_attach(&dsi->encoder, dsi->panel_bridge, NULL, 0);
 	if (ret)
 		return ret;
 
@@ -921,7 +1026,7 @@ static int sprd_dsi_context_init(struct sprd_dsi *dsi,
 	ctx->max_rd_time = 6000;
 	ctx->int0_mask = 0xffffffff;
 	ctx->int1_mask = 0xffffffff;
-	ctx->enabled = true;
+	ctx->enabled = !(dsi->data && dsi->data->sharkl5);
 
 	return 0;
 }
@@ -1000,6 +1105,8 @@ static ssize_t sprd_dsi_host_transfer(struct mipi_dsi_host *host,
 {
 	struct sprd_dsi *dsi = host_to_dsi(host);
 	const u8 *tx_buf = msg->tx_buf;
+ if (dsi->data && dsi->data->sharkl5 && !dsi->ready)
+  return -EIO;
 
 	if (msg->rx_buf && msg->rx_len) {
 		u8 lsb = (msg->tx_len > 0) ? tx_buf[0] : 0;
@@ -1009,9 +1116,11 @@ static ssize_t sprd_dsi_host_transfer(struct mipi_dsi_host *host,
 				msb, lsb, msg->rx_buf, msg->rx_len);
 	}
 
-	if (msg->tx_buf && msg->tx_len)
-		return sprd_dsi_wr_pkt(&dsi->ctx, msg->channel, msg->type,
-					tx_buf, msg->tx_len);
+	if (msg->tx_buf && msg->tx_len) {
+  int ret = sprd_dsi_wr_pkt(&dsi->ctx, msg->channel, msg->type,
+                           tx_buf, msg->tx_len);
+  return ret ? ret : ((dsi->data && dsi->data->sharkl5) ? msg->tx_len : 0);
+ }
 
 	return 0;
 }
@@ -1022,7 +1131,10 @@ static const struct mipi_dsi_host_ops sprd_dsi_host_ops = {
 	.transfer = sprd_dsi_host_transfer,
 };
 
+static const struct sprd_dsi_data sharkl5_dsi_data = { .sharkl5 = true };
+
 static const struct of_device_id dsi_match_table[] = {
+ { .compatible = "sprd,sharkl5-dsi-host", .data = &sharkl5_dsi_data },
 	{ .compatible = "sprd,sharkl3-dsi-host" },
 	{ /* sentinel */ },
 };
@@ -1037,8 +1149,16 @@ static int sprd_dsi_probe(struct platform_device *pdev)
 		return -ENOMEM;
 
 	dev_set_drvdata(dev, dsi);
-
-	dsi->host.ops = &sprd_dsi_host_ops;
+ dsi->data = of_device_get_match_data(dev);
+ if (dsi->data && dsi->data->sharkl5) {
+  dsi->bus = devm_clk_get(dev, "bus");
+  if (IS_ERR(dsi->bus)) return PTR_ERR(dsi->bus);
+  dsi->phy = devm_phy_get(dev, "dsi");
+  if (IS_ERR(dsi->phy)) return PTR_ERR(dsi->phy);
+  dsi->syscon = syscon_regmap_lookup_by_phandle(dev->of_node, "sprd,syscon");
+  if (IS_ERR(dsi->syscon)) return PTR_ERR(dsi->syscon);
+ }
+ dsi->host.ops = &sprd_dsi_host_ops;
 	dsi->host.dev = dev;
 
 	return mipi_dsi_host_register(&dsi->host);

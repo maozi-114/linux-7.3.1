@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Addresses, IRQs, clock IDs, PLL parents and QoS from running-fdt.dts. */
+&{/} {
+ display_subsystem: display-subsystem {
+  compatible = "sprd,sharkl5-display-subsystem";
+  ports = <&display_dpu_port>;
+ };
+};
+&{/soc} {
+ display_ahb: syscon@20100000 {
+  compatible = "syscon";
+  reg = <0 0x20100000 0 0x10000>;
+ };
+ display_pll_syscon: syscon@323f0000 {
+  compatible = "syscon";
+  reg = <0 0x323f0000 0 0x10000>;
+ };
+ display_pll: pll2 {
+  compatible = "sprd,sharkl5-gc-pll";
+  sprd,syscon = <&display_pll_syscon>;
+  clocks = <&emmc_ph_81 0>;
+  #clock-cells = <1>;
+ };
+ display_gate: apahb-gate {
+  compatible = "sprd,sharkl5-apahb-gate";
+  sprd,syscon = <&display_ahb>;
+  clocks = <&pmic_aon_gate 87>;
+  #clock-cells = <1>;
+ };
+ display_ahb_bus: ap-ahb {
+  compatible = "simple-bus";
+  #address-cells = <2>;
+  #size-cells = <2>;
+  ranges;
+  display_dpu: dpu@20300000 {
+   compatible = "sprd,sharkl5-dpu-lite-r2p0";
+   reg = <0 0x20300000 0 0x1000>;
+   interrupts = <0 27 4>;
+   sprd,syscon = <&display_ahb>;
+   clocks = <&display_gate 1>, <&ph_1c 22>, <&ph_1c 23>;
+   clock-names = "bus", "core", "dpi";
+   assigned-clocks = <&ph_1c 22>, <&ph_1c 23>;
+   assigned-clock-parents = <&display_pll 2>, <&display_pll 10>;
+   assigned-clock-rates = <384000000>, <12800000>;
+   dma-coherent;
+   status = "okay";
+   display_dpu_port: port {
+    reg = <0>;
+    display_dpu_out: endpoint { remote-endpoint = <&display_dsi_in>; };
+   };
+  };
+  display_dsi: dsi@20400000 {
+   compatible = "sprd,sharkl5-dsi-host";
+   reg = <0 0x20400000 0 0x1000>;
+   interrupts = <0 30 4>, <0 31 4>;
+   sprd,syscon = <&display_ahb>;
+   clocks = <&display_gate 0>;
+   clock-names = "bus";
+   phys = <&display_phy>;
+   phy-names = "dsi";
+   #address-cells = <1>;
+   #size-cells = <0>;
+   status = "okay";
+   ports {
+    #address-cells = <1>;
+    #size-cells = <0>;
+    port@0 { reg = <0>;
+     display_dsi_in: endpoint { remote-endpoint = <&display_dpu_out>; };
+    };
+    port@1 { reg = <1>;
+     display_dsi_out: endpoint { remote-endpoint = <&display_panel_in>; };
+    };
+   };
+   display_panel: panel@0 {
+    compatible = "chipone,co5300-uws6152";
+    reg = <0>;
+    reset-gpios = <&display_gpio 50 1>;
+    port {
+     display_panel_in: endpoint { remote-endpoint = <&display_dsi_out>; };
+    };
+   };
+  };
+  display_phy: dphy@20400000 {
+   compatible = "sprd,sharkl5-dsi-phy";
+   reg = <0 0x20400000 0 0x1000>;
+   #phy-cells = <0>;
+   sprd,enable-syscon = <&display_ahb 0x40 3>;
+   sprd,power-syscon = <&emmc_ph_2 0x35c 8>;
+   status = "okay";
+  };
+ };
+};
+&pmic_aon {
+ display_gpio: gpio@32070000 {
+  compatible = "sprd,sharkl5-gpio";
+  reg = <0 0x32070000 0 0x10000>;
+  gpio-controller;
+  #gpio-cells = <2>;
+  interrupt-controller;
+  #interrupt-cells = <2>;
+  interrupts = <0 61 4>;
+  clocks = <&pmic_aon_gate 17>;
+  clock-names = "enable";
+  status = "okay";
+ };
+};

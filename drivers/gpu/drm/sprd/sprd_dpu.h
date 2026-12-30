@@ -7,6 +7,8 @@
 #define __SPRD_DPU_H__
 
 #include <linux/bug.h>
+#include <linux/clk.h>
+#include <linux/regmap.h>
 #include <linux/delay.h>
 #include <linux/device.h>
 #include <linux/kernel.h>
@@ -60,7 +62,13 @@ struct dpu_context {
  * @drm: A point to drm device
  * @ctx: DPU's implementation specific context object
  */
+struct sprd_dpu_data { bool sharkl5; };
+
 struct sprd_dpu {
+	const struct sprd_dpu_data *data;
+	struct clk_bulk_data clocks[3];
+	struct regmap *syscon;
+	bool clocks_on;
 	struct drm_crtc base;
 	struct drm_device *drm;
 	struct dpu_context ctx;

@@ -7,6 +7,8 @@
 #define __SPRD_DSI_H__
 
 #include <linux/of.h>
+#include <linux/clk.h>
+#include <linux/phy/phy.h>
 #include <linux/device.h>
 #include <linux/regmap.h>
 #include <video/videomode.h>
@@ -111,7 +113,15 @@ struct dsi_context {
 	bool te_ack_en;
 };
 
+struct sprd_dsi_data { bool sharkl5; };
+
 struct sprd_dsi {
+ const struct sprd_dsi_data *data;
+ struct phy *phy;
+ struct clk *bus;
+ struct regmap *syscon;
+ struct drm_bridge *host_bridge;
+ bool ready;
 	struct drm_device *drm;
 	struct mipi_dsi_host host;
 	struct mipi_dsi_device *slave;
