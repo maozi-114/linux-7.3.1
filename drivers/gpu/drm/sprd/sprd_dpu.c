@@ -609,7 +609,7 @@ static const struct drm_plane_helper_funcs sprd_plane_helper_funcs = {
 static const struct drm_plane_funcs sprd_plane_funcs = {
 	.update_plane = drm_atomic_helper_update_plane,
 	.disable_plane	= drm_atomic_helper_disable_plane,
-	.destroy = drm_plane_cleanup,
+	/* drmm_universal_plane_alloc() owns plane cleanup. */
 	.reset = drm_atomic_helper_plane_reset,
 	.atomic_duplicate_state = drm_atomic_helper_plane_duplicate_state,
 	.atomic_destroy_state = drm_atomic_helper_plane_destroy_state,
@@ -630,7 +630,8 @@ static struct sprd_plane *sprd_planes_init(struct drm_device *drm, bool lite)
 						   layer_fmts, ARRAY_SIZE(layer_fmts),
 						   NULL, plane_type, NULL);
 		if (IS_ERR(plane)) {
-			drm_err(drm, "failed to init drm plane: %d\n", i);
+			drm_err(drm, "failed to init drm plane %d: %ld\n",
+				i, PTR_ERR(plane));
 			return plane;
 		}
 
@@ -737,7 +738,7 @@ static const struct drm_crtc_helper_funcs sprd_crtc_helper_funcs = {
 };
 
 static const struct drm_crtc_funcs sprd_crtc_funcs = {
-	.destroy	= drm_crtc_cleanup,
+	/* drmm_crtc_alloc_with_planes() owns CRTC cleanup. */
 	.set_config	= drm_atomic_helper_set_config,
 	.page_flip	= drm_atomic_helper_page_flip,
 	.reset		= drm_atomic_helper_crtc_reset,
@@ -757,7 +758,7 @@ static struct sprd_dpu *sprd_crtc_init(struct drm_device *drm,
 					  primary, NULL,
 					&sprd_crtc_funcs, NULL);
 	if (IS_ERR(dpu)) {
-		drm_err(drm, "failed to init crtc\n");
+		drm_err(drm, "failed to init crtc: %ld\n", PTR_ERR(dpu));
 		return dpu;
 	}
 	drm_crtc_helper_add(&dpu->base, &sprd_crtc_helper_funcs);

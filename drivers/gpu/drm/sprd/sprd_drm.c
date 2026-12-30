@@ -90,7 +90,7 @@ static int sprd_drm_bind(struct device *dev)
 	/* bind and init sub drivers */
 	ret = component_bind_all(drm->dev, drm);
 	if (ret) {
-		drm_err(drm, "failed to bind all component.\n");
+		drm_err(drm, "failed to bind all components: %d\n", ret);
 		return ret;
 	}
 
