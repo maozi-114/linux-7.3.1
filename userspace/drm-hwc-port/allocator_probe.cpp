@@ -15,11 +15,12 @@ extern "C" struct android_namespace_t *android_get_exported_namespace(const char
 int main(int argc,char **argv) {
  struct utsname u{};uname(&u);printf("KERNEL %s\n",u.release);
  // LOAD ONLY: no HAL open is called; HWC open would create DRM/master threads.
- if(argc==3 && !strcmp(argv[1],"--load-only")) {
+ if(argc==3 && (!strcmp(argv[1],"--load-only")||!strcmp(argv[1],"--load-default"))) {
+  bool def=!strcmp(argv[1],"--load-default");
   auto getns=(android_namespace_t*(*)(const char*))dlsym(RTLD_DEFAULT,"android_get_exported_namespace");
   auto ns=getns?getns("sphal"):nullptr;printf("SPHAL_NAMESPACE %s\n",ns?"present":"absent");
   android_dlextinfo ext{};ext.flags=ANDROID_DLEXT_USE_NAMESPACE;ext.library_namespace=ns;
-  void *p=ns?android_dlopen_ext(argv[2],RTLD_NOW|RTLD_LOCAL,&ext):nullptr;
+  void *p=def?dlopen(argv[2],RTLD_NOW|RTLD_LOCAL):(ns?android_dlopen_ext(argv[2],RTLD_NOW|RTLD_LOCAL,&ext):nullptr);
   if(!p){printf("SPHAL_LOAD_ERROR %s\n",dlerror());return 21;}
   auto m=(hw_module_t*)dlsym(p,"HMI");
   printf("HMI %s tag=%08x api=%04x id=%s open=%s\n",m?"present":"absent",m?m->tag:0,m?m->module_api_version:0,m?m->id:"",m&&m->methods&&m->methods->open?"present":"absent");
