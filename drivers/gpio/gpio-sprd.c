@@ -274,6 +274,7 @@ static const struct of_device_id sprd_gpio_of_match[] = {
 MODULE_DEVICE_TABLE(of, sprd_gpio_of_match);
 
 static struct platform_driver sprd_gpio_driver = {
+ .probe = sprd_gpio_probe,
 	.probe = sprd_gpio_probe,
 	.driver = {
 		.name = "sprd-gpio",
@@ -281,7 +282,7 @@ static struct platform_driver sprd_gpio_driver = {
 	},
 };
 
-module_platform_driver_probe(sprd_gpio_driver, sprd_gpio_probe);
+module_platform_driver(sprd_gpio_driver);
 
 MODULE_DESCRIPTION("Spreadtrum GPIO driver");
 MODULE_LICENSE("GPL v2");

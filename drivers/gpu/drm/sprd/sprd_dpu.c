@@ -609,13 +609,13 @@ static const struct drm_plane_funcs sprd_plane_funcs = {
 	.atomic_destroy_state = drm_atomic_helper_plane_destroy_state,
 };
 
-static struct sprd_plane *sprd_planes_init(struct drm_device *drm)
+static struct sprd_plane *sprd_planes_init(struct drm_device *drm, bool lite)
 {
 	struct sprd_plane *plane, *primary;
 	enum drm_plane_type plane_type;
 	int i;
 
-	for (i = 0; i < 6; i++) {
+	for (i = 0; i < (lite ? 1 : 6); i++) {
 		plane_type = (i == 0) ? DRM_PLANE_TYPE_PRIMARY :
 					DRM_PLANE_TYPE_OVERLAY;
 
@@ -658,6 +658,7 @@ static void sprd_crtc_mode_set_nofb(struct drm_crtc *crtc)
 			dpu->ctx.if_type = SPRD_DPU_IF_EDPI;
 	}
 
+ if (dpu->data && dpu->data->sharkl5) sprd_dpu_init(dpu);
 	sprd_dpi_init(dpu);
 }
 
@@ -666,8 +667,7 @@ static void sprd_crtc_atomic_enable(struct drm_crtc *crtc,
 {
 	struct sprd_dpu *dpu = to_sprd_crtc(crtc);
 
-	sprd_dpu_init(dpu);
- if (dpu->data && dpu->data->sharkl5) sprd_dpi_init(dpu);
+ if (!(dpu->data && dpu->data->sharkl5)) sprd_dpu_init(dpu);
 
 	drm_crtc_vblank_on(&dpu->base);
 }
@@ -856,6 +856,7 @@ static int sprd_dpu_context_init(struct sprd_dpu *dpu,
 	}
 
 	init_waitqueue_head(&ctx->wait_queue);
+ if (dpu->data && dpu->data->sharkl5) ctx->stopped = true;
 
 	return 0;
 }
@@ -867,7 +868,8 @@ static int sprd_dpu_bind(struct device *dev, struct device *master, void *data)
 	struct sprd_plane *plane;
 	int ret;
 
-	plane = sprd_planes_init(drm);
+	plane = sprd_planes_init(drm, of_device_is_compatible(dev->of_node,
+                                    "sprd,sharkl5-dpu-lite-r2p0"));
 	if (IS_ERR(plane))
 		return PTR_ERR(plane);
 
