@@ -26,14 +26,43 @@
 #define DRIVER_MAJOR	1
 #define DRIVER_MINOR	0
 
+static void sharkl5_commit_tail(struct drm_atomic_commit *state)
+{
+	struct drm_device *drm = state->dev;
+
+	drm_atomic_helper_commit_modeset_disables(drm, state);
+	drm_atomic_helper_commit_modeset_enables(drm, state);
+	drm_atomic_helper_commit_planes(drm, state, DRM_PLANE_COMMIT_ACTIVE_ONLY);
+	drm_atomic_helper_commit_hw_done(state);
+	drm_atomic_helper_wait_for_flip_done(drm, state);
+	drm_atomic_helper_cleanup_planes(drm, state);
+}
+
+static const struct drm_mode_config_helper_funcs sharkl5_mode_config_helper = {
+	.atomic_commit_tail = sharkl5_commit_tail,
+};
+
 static const struct drm_mode_config_helper_funcs sprd_drm_mode_config_helper = {
 	.atomic_commit_tail = drm_atomic_helper_commit_tail_rpm,
 };
 
+static int sprd_atomic_commit(struct drm_device *drm,
+		struct drm_atomic_commit *state, bool nonblock)
+{
+	int ret = drm_atomic_helper_commit(drm, state, nonblock);
+
+	if (ret == -EBUSY && of_device_is_compatible(drm->dev->of_node,
+						   "sprd,sharkl5-display-subsystem"))
+		dev_info_once(drm->dev,
+			      "display: atomic helper rejected pending flip nonblock=%u ret=%d\n",
+			      nonblock, ret);
+	return ret;
+}
+
 static const struct drm_mode_config_funcs sprd_drm_mode_config_funcs = {
 	.fb_create = drm_gem_fb_create,
 	.atomic_check = drm_atomic_helper_check,
-	.atomic_commit = drm_atomic_helper_commit,
+	.atomic_commit = sprd_atomic_commit,
 };
 
 static void sprd_drm_mode_config_init(struct drm_device *drm)
@@ -44,7 +73,9 @@ static void sprd_drm_mode_config_init(struct drm_device *drm)
 	drm->mode_config.max_height = 8192;
 
 	drm->mode_config.funcs = &sprd_drm_mode_config_funcs;
-	drm->mode_config.helper_private = &sprd_drm_mode_config_helper;
+	drm->mode_config.helper_private =
+		of_device_is_compatible(drm->dev->of_node, "sprd,sharkl5-display-subsystem") ?
+		&sharkl5_mode_config_helper : &sprd_drm_mode_config_helper;
 }
 
 DEFINE_DRM_GEM_DMA_FOPS(sprd_drm_fops);

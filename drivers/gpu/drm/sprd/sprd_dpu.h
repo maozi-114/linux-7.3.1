@@ -69,6 +69,9 @@ struct sprd_dpu {
 	struct clk_bulk_data clocks[3];
 	struct regmap *syscon;
 	bool clocks_on;
+	bool edpi_failed;
+	/* Protected by drm->event_lock; retired only on transfer DONE/disable. */
+	struct drm_pending_vblank_event *edpi_event;
 	struct drm_crtc base;
 	struct drm_device *drm;
 	struct dpu_context ctx;

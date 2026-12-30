@@ -18,6 +18,7 @@
 #include <linux/workqueue.h>
 
 #include <drm/drm_atomic_helper.h>
+#include <drm/drm_atomic_uapi.h>
 #include <drm/drm_blend.h>
 #include <drm/drm_fb_dma_helper.h>
 #include <drm/drm_framebuffer.h>
@@ -128,6 +129,12 @@ struct sprd_plane {
 	struct drm_plane base;
 };
 
+static bool sprd_dpu_edpi(struct sprd_dpu *dpu)
+{
+	return dpu->data && dpu->data->sharkl5 &&
+	       dpu->ctx.if_type == SPRD_DPU_IF_EDPI;
+}
+
 static int dpu_wait_stop_done(struct sprd_dpu *dpu)
 {
 	struct dpu_context *ctx = &dpu->ctx;
@@ -138,6 +145,16 @@ static int dpu_wait_stop_done(struct sprd_dpu *dpu)
 
 	rc = wait_event_interruptible_timeout(ctx->wait_queue, ctx->evt_stop,
 					      msecs_to_jiffies(500));
+	if (sprd_dpu_edpi(dpu)) {
+		if (rc <= 0) {
+			drm_err(dpu->drm, "display: EDPI stop wait rc=%d ctrl=%#x mask=%#x status=%#x\n",
+				rc, readl(ctx->base + REG_DPU_CTRL),
+				readl(ctx->base + REG_DPU_INT_EN),
+				readl(ctx->base + REG_DPU_INT_STS));
+			return rc < 0 ? rc : -ETIMEDOUT;
+		}
+		return 0;
+	}
 	ctx->evt_stop = false;
 
 	ctx->stopped = true;
@@ -517,6 +534,9 @@ void sprd_dpu_run(struct sprd_dpu *dpu)
 {
 	struct dpu_context *ctx = &dpu->ctx;
 
+	if (sprd_dpu_edpi(dpu))
+		return; /* atomic_flush starts the configured EDPI transfer. */
+
 	dpu_reg_set(ctx, REG_DPU_CTRL, BIT_DPU_RUN);
 
 	ctx->stopped = false;
@@ -564,6 +584,9 @@ static void sprd_plane_atomic_update(struct drm_plane *drm_plane,
 									   drm_plane);
 	struct sprd_dpu *dpu = to_sprd_crtc(new_state->crtc);
 
+	if (sprd_dpu_edpi(dpu) && dpu->edpi_failed)
+		return;
+
 	/* start configure dpu layers */
 	sprd_dpu_layer(dpu, new_state);
 }
@@ -575,6 +598,8 @@ static void sprd_plane_atomic_disable(struct drm_plane *drm_plane,
 									   drm_plane);
 	struct sprd_dpu *dpu = to_sprd_crtc(old_state->crtc);
 
+	if (sprd_dpu_edpi(dpu) && dpu->edpi_failed)
+		return;
 	layer_reg_wr(&dpu->ctx, REG_LAY_CTRL, 0x00, old_state->zpos);
 }
 
@@ -686,6 +711,15 @@ static void sprd_crtc_atomic_disable(struct drm_crtc *crtc,
 	struct drm_device *drm = dpu->base.dev;
 
 	drm_crtc_vblank_off(&dpu->base);
+	if (sprd_dpu_edpi(dpu)) {
+		synchronize_irq(dpu->ctx.irq);
+		spin_lock_irq(&drm->event_lock);
+		if (dpu->edpi_event) {
+			drm_crtc_send_vblank_event(crtc, dpu->edpi_event);
+			dpu->edpi_event = NULL;
+		}
+		spin_unlock_irq(&drm->event_lock);
+	}
 
 	sprd_dpu_fini(dpu);
 
@@ -697,12 +731,44 @@ static void sprd_crtc_atomic_disable(struct drm_crtc *crtc,
 	spin_unlock_irq(&drm->event_lock);
 }
 
+static void sprd_crtc_atomic_begin(struct drm_crtc *crtc,
+				   struct drm_atomic_commit *state)
+{
+	struct sprd_dpu *dpu = to_sprd_crtc(crtc);
+
+	if (sprd_dpu_edpi(dpu))
+		dpu->edpi_failed = dpu_wait_stop_done(dpu) != 0;
+}
+
 static void sprd_crtc_atomic_flush(struct drm_crtc *crtc,
 				   struct drm_atomic_commit *state)
 
 {
 	struct sprd_dpu *dpu = to_sprd_crtc(crtc);
 	struct drm_device *drm = dpu->base.dev;
+
+	if (sprd_dpu_edpi(dpu)) {
+		/* Publish the event before RUN; only this transfer's DONE retires it. */
+		spin_lock_irq(&drm->event_lock);
+		if (WARN_ON(dpu->edpi_event)) {
+			spin_unlock_irq(&drm->event_lock);
+			return;
+		}
+		dpu->edpi_event = crtc->state->event;
+		crtc->state->event = NULL;
+		if (!dpu->edpi_failed) {
+			writel(BIT_DPU_INT_DONE, dpu->ctx.base + REG_DPU_INT_CLR);
+			dpu->ctx.evt_stop = false;
+			dpu->ctx.stopped = false;
+			dpu_reg_set(&dpu->ctx, REG_DPU_CTRL, BIT_DPU_RUN);
+			dev_info_once(drm->dev, "display: EDPI submitted ctrl=%#x mask=%#x status=%#x\n",
+				readl(dpu->ctx.base + REG_DPU_CTRL),
+				readl(dpu->ctx.base + REG_DPU_INT_EN),
+				readl(dpu->ctx.base + REG_DPU_INT_STS));
+		}
+		spin_unlock_irq(&drm->event_lock);
+		return;
+	}
 
 	sprd_dpu_flip(dpu);
 
@@ -732,15 +798,58 @@ static void sprd_crtc_disable_vblank(struct drm_crtc *crtc)
 
 static const struct drm_crtc_helper_funcs sprd_crtc_helper_funcs = {
 	.mode_set_nofb	= sprd_crtc_mode_set_nofb,
+	.atomic_begin	= sprd_crtc_atomic_begin,
 	.atomic_flush	= sprd_crtc_atomic_flush,
 	.atomic_enable	= sprd_crtc_atomic_enable,
 	.atomic_disable	= sprd_crtc_atomic_disable,
 };
 
+static int sprd_crtc_page_flip(struct drm_crtc *crtc,
+		struct drm_framebuffer *fb, struct drm_pending_vblank_event *event,
+		u32 flags, struct drm_modeset_acquire_ctx *ctx)
+{
+	struct sprd_dpu *dpu = to_sprd_crtc(crtc);
+	struct drm_atomic_commit *state;
+	struct drm_crtc_state *cs;
+	struct drm_plane_state *ps;
+	int ret;
+
+	if (!sprd_dpu_edpi(dpu) || flags || event)
+		return drm_atomic_helper_page_flip(crtc, fb, event, flags, ctx);
+
+	state = drm_atomic_commit_alloc(crtc->dev);
+	if (!state)
+		return -ENOMEM;
+	state->acquire_ctx = ctx;
+	cs = drm_atomic_get_crtc_state(state, crtc);
+	if (IS_ERR(cs)) {
+		ret = PTR_ERR(cs);
+		goto out;
+	}
+	if (!cs->active) {
+		ret = -EINVAL;
+		goto out;
+	}
+	ps = drm_atomic_get_plane_state(state, crtc->primary);
+	if (IS_ERR(ps)) {
+		ret = PTR_ERR(ps);
+		goto out;
+	}
+	ret = drm_atomic_set_crtc_for_plane(ps, crtc);
+	if (ret)
+		goto out;
+	drm_atomic_set_fb_for_plane(ps, fb);
+	state->allow_modeset = false;
+	ret = drm_atomic_commit(state);
+out:
+	drm_atomic_commit_put(state);
+	return ret;
+}
+
 static const struct drm_crtc_funcs sprd_crtc_funcs = {
 	/* drmm_crtc_alloc_with_planes() owns CRTC cleanup. */
 	.set_config	= drm_atomic_helper_set_config,
-	.page_flip	= drm_atomic_helper_page_flip,
+	.page_flip	= sprd_crtc_page_flip,
 	.reset		= drm_atomic_helper_crtc_reset,
 	.atomic_duplicate_state	= drm_atomic_helper_crtc_duplicate_state,
 	.atomic_destroy_state	= drm_atomic_helper_crtc_destroy_state,
@@ -784,6 +893,8 @@ static irqreturn_t sprd_dpu_isr(int irq, void *data)
 	struct dpu_context *ctx = &dpu->ctx;
 	u32 reg_val, int_mask = 0;
 
+	if (sprd_dpu_edpi(dpu))
+		spin_lock(&dpu->drm->event_lock);
 	reg_val = readl(ctx->base + REG_DPU_INT_STS);
  if (dpu->data && dpu->data->sharkl5 && (reg_val & BIT_DPU_INT_DONE))
   dev_info_once(dpu->drm->dev, "display: first DPU DONE irq status=%#x\n", reg_val);
@@ -804,15 +915,32 @@ static irqreturn_t sprd_dpu_isr(int irq, void *data)
 
 	/* dpu stop done isr */
 	if (reg_val & BIT_DPU_INT_DONE) {
-		ctx->evt_stop = true;
+		if (sprd_dpu_edpi(dpu)) {
+			ctx->stopped = true;
+			ctx->evt_stop = true;
+			if (dpu->edpi_event) {
+				drm_crtc_send_vblank_event(&dpu->base, dpu->edpi_event);
+				dpu->edpi_event = NULL;
+				dev_info_once(dpu->drm->dev,
+					      "display: EDPI DONE completed flip event status=%#x\n", reg_val);
+			}
+			/* Ack before releasing the lock: never clear a later RUN's DONE. */
+			writel(BIT_DPU_INT_DONE, ctx->base + REG_DPU_INT_CLR);
+		} else {
+			ctx->evt_stop = true;
+		}
 		wake_up_interruptible_all(&ctx->wait_queue);
 	}
+
+	if (sprd_dpu_edpi(dpu))
+		spin_unlock(&dpu->drm->event_lock);
 
 	if ((reg_val & BIT_DPU_INT_VSYNC) ||
      (dpu->data && dpu->data->sharkl5 && (reg_val & BIT_DPU_INT_TE)))
 		drm_crtc_handle_vblank(&dpu->base);
 
-	writel(reg_val, ctx->base + REG_DPU_INT_CLR);
+	writel(sprd_dpu_edpi(dpu) ? reg_val & ~BIT_DPU_INT_DONE : reg_val,
+	       ctx->base + REG_DPU_INT_CLR);
 	dpu_reg_clr(ctx, REG_DPU_INT_EN, int_mask);
 
 	return IRQ_HANDLED;
