@@ -6,6 +6,7 @@
 #include <log/log.h>
 #include <cutils/properties.h>
 #include <cstring>
+#include <cstdlib>
 #include <map>
 #include <mutex>
 #include <sys/stat.h>
@@ -30,7 +31,9 @@ class ImgImporter final : public Importer {
  explicit ImgImporter(DrmDevice *d):drm_(d) {
   char value[PROPERTY_VALUE_MAX];
   property_get("vendor.hwc.img.hidl_abi_verified",value,"0");
-  enabled_=strcmp(value,"ums312-148")==0?2:(strcmp(value,"1")==0?1:0);
+  const char *abi=getenv("IMG_DRM_ABI");
+  if(!abi)abi=value;
+  enabled_=strcmp(abi,"ums312-148")==0?2:(strcmp(abi,"1")==0?1:0);
  }
  bool CanImportBuffer(buffer_handle_t h) override {
   img_drm_layout v{};return Decode(h,&v)==0;

@@ -8,6 +8,7 @@ case "$(uname -r)" in
     if [ "$(getprop vendor.hwc.drm.test)" = 1 ]; then
       test -f /vendor/lib64/hw/hwcomposer.drm_img.so
       export DRM_HWC_TEST_PROCESS=1
+      export IMG_DRM_ABI=ums312-148
       export LD_PRELOAD=/vendor/lib64/libdrm_hwc_select.so
       exec /vendor/bin/hw/android.hardware.graphics.composer@2.1-service
     fi
