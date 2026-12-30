@@ -33,7 +33,7 @@ jobs:
       - name: Install tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y clang lld llvm make flex bison bc libssl-dev libelf-dev ccache device-tree-compiler python3
+          sudo apt-get install -y clang lld llvm make flex bison bc libssl-dev libelf-dev ccache device-tree-compiler libfdt-dev python3
       - name: Identify toolchain
         id: toolchain
         run: |

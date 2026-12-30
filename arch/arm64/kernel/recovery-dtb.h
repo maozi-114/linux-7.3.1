@@ -1,5 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Included only by setup.c: runs after early_fixmap_init, before any DT scan. */
+#include "recovery-bootargs.h"
+
 phys_addr_t recovery_loader_fdt __initdata;
 extern char __recovery_dtb_start[], __recovery_dtb_end[];
 
@@ -32,6 +34,7 @@ static void __init recovery_unmap_fdt_window(void)
  */
 static void __init recovery_prepare_fdt(phys_addr_t loader_fdt)
 {
+	static char loader_args[COMMAND_LINE_SIZE] __initdata;
 	static char args[COMMAND_LINE_SIZE] __initdata;
 	fdt64_t bounds[2];
 	const void *old, *prop;
@@ -55,9 +58,18 @@ static void __init recovery_prepare_fdt(phys_addr_t loader_fdt)
 	if (prop) {
 		if (len <= 0 || len > sizeof(args) || ((const char *)prop)[len - 1])
 			panic("recovery-dtb: invalid/oversized loader bootargs");
-		memcpy(args, prop, len);
+		memcpy(loader_args, prop, len);
 		args_len = len;
 	}
+	if (!args_len) {
+		loader_args[0] = '\0';
+		args_len = 1;
+	}
+	/* Copy and validate while loader storage is mapped; no pointer escapes. */
+	args_len = recovery_merge_bootargs(args, sizeof(args), loader_args,
+					   args_len, CONFIG_CMDLINE);
+	if (args_len < 0)
+		panic("recovery-dtb: bootargs merge failed: %d", args_len);
 	for (i = 0; i < 2; i++) {
 		prop = fdt_getprop(old, chosen, names[i], &len);
 		if (!prop || (len != sizeof(fdt32_t) && len != sizeof(fdt64_t)))
@@ -90,17 +102,8 @@ static void __init recovery_prepare_fdt(phys_addr_t loader_fdt)
 	for (i = 0; i < 2; i++)
 		if (fdt_setprop(dst, chosen, names[i], &bounds[i], bounds_len[i]))
 			panic("recovery-dtb: cannot copy initrd bounds");
-	/* Keep recovery mode flags, then append explicit diagnostic policy. */
-	{
-		const char diag[] = " earlycon=sprd_serial,0x70100000,115200n8 console=ttyS1,115200n8 keep_bootcon clk_ignore_unused loglevel=8 ignore_loglevel panic=5 enforcing=0 androidboot.selinux=permissive";
-		size_t used = args_len ? args_len - 1 : 0;
-
-		if (used + sizeof(diag) > sizeof(args))
-			panic("recovery-dtb: bootargs plus diagnostics too large");
-		memcpy(args + used, diag, sizeof(diag));
-		if (fdt_setprop(dst, chosen, "bootargs", args, used + sizeof(diag)))
-			panic("recovery-dtb: cannot copy bootargs");
-	}
+	if (fdt_setprop(dst, chosen, "bootargs", args, args_len))
+		panic("recovery-dtb: cannot copy merged bootargs");
 	if (fdt_pack(dst))
 		panic("recovery-dtb: cannot pack FDT");
 	pr_notice("logpersist-v1: stage=loader-fdt-ready; standard ramoops, no raw trace\n");
