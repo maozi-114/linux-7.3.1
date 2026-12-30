@@ -39,7 +39,7 @@ int main(int argc,char **argv) {
   if(r){fail++;continue;}
   auto h=b->handle;img_drm_layout v{};
   size_t bytes=h?(sizeof(native_handle_t)+4*(h->numFds+h->numInts)):0;
-  r=img_drm_decode(h,bytes,1,&v);
+  r=img_drm_decode(h,bytes,2,&v);
   printf("HANDLE version=%d fds=%d ints=%d bytes=%zu decode=%d\n",h?h->version:0,h?h->numFds:0,h?h->numInts:0,bytes,r);
   if(!r) {
    printf("LAYOUT w=%u h=%u fmt=%u fourcc=%08x pitch=%u pixel_stride=%u offset=%u usage=%llx fd=%d\n",v.width,v.height,v.hal_format,v.format,v.pitch,v.pixel_stride,v.offset,(unsigned long long)v.usage,v.dma_buf_fd);
@@ -50,7 +50,7 @@ int main(int argc,char **argv) {
    // Metadata only. Do not print CPU addresses, stamps or unrelated descriptors.
    if(h && bytes<=256 && bytes>=16) {
     const unsigned char *p=(const unsigned char*)h;
-    for(int off=16;off<(int)bytes;off+=4) {
+    for(int off=32;off<120 && off<(int)bytes;off+=4) {
      int x;memcpy(&x,p+off,4);printf("WORD offset=%d value=%d\n",off,x);
     }
    }

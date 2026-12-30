@@ -15,19 +15,22 @@ class ImgImporter final : public Importer {
  struct Entry { img_drm_buffer buffer{}; img_drm_layout layout{}; size_t refs=0; };
  using Key=std::pair<dev_t,ino_t>;
  DrmDevice *drm_;
- bool enabled_;
+ int enabled_;
  std::mutex lock_;
  std::map<Key,Entry> buffers_;
  int Decode(buffer_handle_t h,img_drm_layout *v) {
-  if(!h || h->version!=sizeof(native_handle_t) || h->numFds!=3 || h->numInts!=40)
-   return -EINVAL;
-  return img_drm_decode(h,184,enabled_,v);
+  if(!h || h->version!=sizeof(native_handle_t))return -EINVAL;
+  if(enabled_==2 && h->numFds==1 && h->numInts==33)
+   return img_drm_decode(h,148,2,v);
+  if(enabled_==1 && h->numFds==3 && h->numInts==40)
+   return img_drm_decode(h,184,1,v);
+  return -ENOTSUP;
  }
  public:
  explicit ImgImporter(DrmDevice *d):drm_(d) {
   char value[PROPERTY_VALUE_MAX];
   property_get("vendor.hwc.img.hidl_abi_verified",value,"0");
-  enabled_=strcmp(value,"1")==0;
+  enabled_=strcmp(value,"ums312-148")==0?2:(strcmp(value,"1")==0?1:0);
  }
  bool CanImportBuffer(buffer_handle_t h) override {
   img_drm_layout v{};return Decode(h,&v)==0;

@@ -22,7 +22,34 @@ int img_drm_decode(const void *handle, size_t bytes, int allow_hidl,
  if (!p || !out || bytes<12) return -EINVAL;
  /* Both legacy and HIDL have 40 ints: count alone cannot select ABI. */
  if (!allow_hidl) return -ENOTSUP;
- if (word(p,0)!=12 || word(p,4)!=3 || word(p,8)!=40 || bytes!=184)
+ if (allow_hidl==2) {
+  /* ums312 live allocator: v12, 1 transported fd, 33 ints; unused fd
+   * slots are ints at 16/20. Usage is 32 bits; stride is PIXELS.
+   * Verified against 12 allocations, 3 geometries, 4 RGB formats. */
+  if(bytes!=148||word(p,0)!=12||word(p,4)!=1||word(p,8)!=33||
+     word(p,16)!=-1||word(p,20)!=-1)return -EINVAL;
+  v.width=(uint32_t)word(p,36);v.height=(uint32_t)word(p,40);
+  v.hal_format=(uint32_t)word(p,44);bpp=(uint32_t)word(p,48);
+  v.usage=(uint32_t)word(p,32);v.dma_buf_fd=word(p,12);
+  if(word(p,52)||word(p,56)||word(p,60)||word(p,64)!=1||
+     word(p,116)!=1||(v.usage&(1ULL<<14)))return -ENOTSUP;
+  switch(v.hal_format){
+   case 1:v.format=DRM_FORMAT_ABGR8888;if(bpp!=32)return -EINVAL;break;
+   case 2:v.format=DRM_FORMAT_XBGR8888;if(bpp!=32)return -EINVAL;break;
+   case 5:v.format=DRM_FORMAT_ARGB8888;if(bpp!=32)return -EINVAL;break;
+   case 4:v.format=DRM_FORMAT_RGB565;if(bpp!=16)return -EINVAL;break;
+   default:return -ENOTSUP;
+  }
+  v.pixel_stride=(uint32_t)word(p,68);
+  /* Legacy reserved/plane offsets must all be zero for this single RGB plane. */
+  for(size_t i=72;i<80;i+=4)if(word(p,i))return -ENOTSUP;
+  for(size_t i=84;i<116;i+=4)if(word(p,i))return -ENOTSUP;
+  if(v.dma_buf_fd<0||!v.width||!v.height||v.width>16384||v.height>16384||
+     v.pixel_stride<v.width||v.pixel_stride>32768||word(p,80)<(int)v.height)
+   return -EINVAL;
+  v.pitch=v.pixel_stride*(bpp/8);v.offset=0;*out=v;return 0;
+ }
+ if (allow_hidl!=1 || word(p,0)!=12 || word(p,4)!=3 || word(p,8)!=40 || bytes!=184)
   return -EINVAL;
  v.width=(uint32_t)word(p,40); v.height=(uint32_t)word(p,44);
  v.hal_format=(uint32_t)word(p,48); bpp=(uint32_t)word(p,52);
