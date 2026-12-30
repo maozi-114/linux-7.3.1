@@ -1173,12 +1173,12 @@ void sdhci_prepare_dma(struct sdhci_host *host, struct mmc_data *data)
 		int sg_cnt = sdhci_pre_dma_transfer(host, data, COOKIE_MAPPED);
 
 		if (sg_cnt <= 0) {
-			/*
-			 * This only happens when someone fed
-			 * us an invalid request.
-			 */
-			WARN_ON(1);
+			/* DMA mapping can fail under memory or SWIOTLB pressure. */
 			host->flags &= ~SDHCI_REQ_USE_DMA;
+			if (host->quirks2 & SDHCI_QUIRK2_NO_PIO) {
+				data->error = sg_cnt < 0 ? sg_cnt : -EIO;
+				return;
+			}
 		} else if (host->flags & SDHCI_USE_ADMA) {
 			sdhci_adma_table_pre(host, data, sg_cnt);
 			sdhci_set_adma_addr(host, host->adma_addr);
@@ -1190,6 +1190,11 @@ void sdhci_prepare_dma(struct sdhci_host *host, struct mmc_data *data)
 
 	if (!(host->flags & SDHCI_REQ_USE_DMA)) {
 		int flags;
+
+		if (host->quirks2 & SDHCI_QUIRK2_NO_PIO) {
+			data->error = -EIO;
+			return;
+		}
 
 		flags = SG_MITER_ATOMIC;
 		if (host->data->flags & MMC_DATA_READ)
@@ -1696,9 +1701,8 @@ static bool sdhci_send_command(struct sdhci_host *host, struct mmc_command *cmd)
 		 */
 		if ((host->quirks2 & SDHCI_QUIRK2_NO_PIO) &&
 		    !(host->flags & SDHCI_REQ_USE_DMA)) {
-			sg_miter_stop(&host->sg_miter);
-			cmd->error = -EIO;
-			cmd->data->error = -EIO;
+			cmd->error = cmd->data->error ?: -EIO;
+			cmd->data->error = cmd->error;
 			cmd->data->bytes_xfered = 0;
 			sdhci_finish_mrq(host, cmd->mrq);
 			return true;
