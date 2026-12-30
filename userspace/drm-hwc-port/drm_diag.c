@@ -21,7 +21,7 @@ int main(int argc,char **argv){
  if(strncmp(u.release,"7.3",3)){puts("REFUSE: diagnostic is reserved for 7.3 kernel");return 2;}
  const char *path=argc>1?argv[1]:"/dev/dri/card0";
  int fd=open(path,O_RDWR|O_CLOEXEC);if(fd<0){perror("open");return 3;}
- printf("MASTER initial=%d (no request to become master)\n",drmIsMaster(fd));
+ puts("No DRM master request; enumeration only");
  uint64_t cap=0;int r=drmGetCap(fd,DRM_CAP_PRIME,&cap);printf("PRIME rc=%d caps=%llu errno=%d\n",r,(unsigned long long)cap,r?errno:0);
  r=drmSetClientCap(fd,DRM_CLIENT_CAP_UNIVERSAL_PLANES,1);printf("UNIVERSAL rc=%d errno=%d\n",r,r?errno:0);
  r=drmSetClientCap(fd,DRM_CLIENT_CAP_ATOMIC,1);printf("ATOMIC rc=%d errno=%d\n",r,r?errno:0);

@@ -29,7 +29,7 @@ int main(int argc,char **argv) {
  bool prime=argc==2&&!strcmp(argv[1],"--prime-7.3");
  if(prime&&strncmp(u.release,"7.3",3)){puts("REFUSE PRIME on non-7.3 kernel");return 30;}
  int drm=-1;
- if(prime){drm=open("/dev/dri/card0",O_RDWR|O_CLOEXEC);if(drm<0){perror("drm open");return 31;}printf("MASTER initial=%d; never request master\n",drmIsMaster(drm));}
+ if(prime){drm=open("/dev/dri/card0",O_RDWR|O_CLOEXEC);if(drm<0){perror("drm open");return 31;}puts("PRIME only; never requests DRM master or performs modeset");}
  int fail=0;
  const int widths[]={720,713,127};const int heights[]={1600,319,61};const int formats[]={1,2,5,4};
  for(int i=0;i<3;i++)for(int f:formats) {

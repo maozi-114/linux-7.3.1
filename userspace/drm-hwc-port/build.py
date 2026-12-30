@@ -34,3 +34,4 @@ print('BUILT',O/'hwcomposer.drm_img.so')
 probe=[cxx,*flags,'-std=c++14',str(D/'allocator_probe.cpp'),str(O/'img_import.o'),'-nostdlib++','-Wl,--no-undefined','-L'+str(D/'device-libs'),'-l:libui.so','-l:libutils.so','-l:libc++.so','-l:libdrm.so','-ldl','-o',str(O/'allocator_probe')]
 subprocess.run(probe,check=True)
 subprocess.run([cc,*flags,str(D/'drm_diag.c'),'-L'+str(D/'device-libs'),'-l:libdrm.so','-o',str(O/'drm_diag')],check=True)
+subprocess.run([cc,*flags,'-shared','-Wl,--no-undefined',str(D/'service_select.c'),'-ldl','-o',str(O/'libdrm_hwc_select.so')],check=True)
