@@ -284,6 +284,18 @@ static u32 r11p1_irq(struct sdhci_host *host, u32 intmask)
 {
 	struct r11p1_host *p = TO_SPRD_HOST(host);
 
+	/* Capture before the core resets the data path; never log payloads. */
+	if ((intmask & SDHCI_INT_ADMA_ERROR) && host->data && host->data_cmd)
+		dev_err_ratelimited(mmc_dev(host->mmc),
+			"R11P1 ADMA: cmd=%u blocks=%u blksz=%u sbc=%08x count32=%08x trns=%04x ctrl2=%04x adma_err=%02x\n",
+			host->data_cmd->opcode, host->data->blocks,
+			host->data->blksz,
+			host->data_cmd->mrq->sbc ? host->data_cmd->mrq->sbc->arg : 0,
+			sdhci_readl(host, SDHCI_32BIT_BLK_CNT),
+			sdhci_readw(host, SDHCI_TRANSFER_MODE),
+			sdhci_readw(host, SDHCI_HOST_CONTROL2),
+			sdhci_readb(host, SDHCI_ADMA_ERROR));
+
 	if (p->trace_ext_csd && host->data) {
 		p->ext_csd_dma |= !!(host->flags & SDHCI_REQ_USE_DMA);
 		p->ext_csd_irqs |= intmask;
@@ -361,7 +373,12 @@ static const struct sdhci_pltfm_data r11p1_data = {
 	SDHCI_QUIRK_DATA_TIMEOUT_USES_SDCLK |
 	SDHCI_QUIRK_BROKEN_DMA | SDHCI_QUIRK_NO_ENDATTR_IN_NOPDESC,
 	.quirks2 = SDHCI_QUIRK2_NO_PIO | SDHCI_QUIRK2_BROKEN_64_BIT_DMA |
-	SDHCI_QUIRK2_USE_32BIT_BLK_CNT |
+	/* R11P1 shares ARGUMENT2 with its 32-bit block counter at 0x00.
+	 * Generic Auto CMD23 writes the whole SBC argument there, including
+	 * REL_WR (bit 31), corrupting the transfer count. Send CMD23 explicitly
+	 * so reliable/data-tag flags reach the card without changing the count.
+	 */
+	SDHCI_QUIRK2_ACMD23_BROKEN | SDHCI_QUIRK2_USE_32BIT_BLK_CNT |
 	SDHCI_QUIRK2_PRESET_VALUE_BROKEN | SDHCI_QUIRK2_BROKEN_HS200,
 };
 static int r11p1_probe(struct platform_device *pdev)
