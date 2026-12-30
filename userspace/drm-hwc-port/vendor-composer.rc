@@ -1,0 +1,11 @@
+# Candidate only: preserve service identity, class, user and restart triggers.
+service vendor.hwcomposer-2-1 /vendor/bin/sh /vendor/bin/hw/drm-hwc-selector.sh
+    class hal animation
+    user system
+    group graphics drmrpc
+    capabilities SYS_NICE
+    writepid /dev/cpuset/system-background/tasks
+    seclabel u:r:hal_graphics_composer_default:s0
+
+on property:init.svc.surfaceflinger=stopped
+    restart vendor.hwcomposer-2-1

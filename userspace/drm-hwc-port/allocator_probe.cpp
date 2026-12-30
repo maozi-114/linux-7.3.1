@@ -15,8 +15,10 @@ extern "C" struct android_namespace_t *android_get_exported_namespace(const char
 int main(int argc,char **argv) {
  struct utsname u{};uname(&u);printf("KERNEL %s\n",u.release);
  // LOAD ONLY: no HAL open is called; HWC open would create DRM/master threads.
- if(argc==3 && (!strcmp(argv[1],"--load-only")||!strcmp(argv[1],"--load-default"))) {
-  bool def=!strcmp(argv[1],"--load-default");
+ if(argc==3 && (!strcmp(argv[1],"--load-only")||!strcmp(argv[1],"--load-default")||!strcmp(argv[1],"--open-7.3"))) {
+  bool do_open=!strcmp(argv[1],"--open-7.3");
+  if(do_open&&strncmp(u.release,"7.3",3)){puts("REFUSE HAL open outside 7.3");return 32;}
+  bool def=do_open||!strcmp(argv[1],"--load-default");
   auto getns=(android_namespace_t*(*)(const char*))dlsym(RTLD_DEFAULT,"android_get_exported_namespace");
   auto ns=getns?getns("sphal"):nullptr;printf("SPHAL_NAMESPACE %s\n",ns?"present":"absent");
   android_dlextinfo ext{};ext.flags=ANDROID_DLEXT_USE_NAMESPACE;ext.library_namespace=ns;
@@ -25,6 +27,7 @@ int main(int argc,char **argv) {
   auto m=(hw_module_t*)dlsym(p,"HMI");
   printf("HMI %s tag=%08x api=%04x id=%s open=%s\n",m?"present":"absent",m?m->tag:0,m?m->module_api_version:0,m?m->id:"",m&&m->methods&&m->methods->open?"present":"absent");
   int r=(!m||strcmp(m->id,HWC_HARDWARE_MODULE_ID)||!m->methods||!m->methods->open)?22:0;
+  if(do_open&&!r){hw_device_t *dev=nullptr;r=m->methods->open(m,HWC_HARDWARE_COMPOSER,&dev);printf("HAL_OPEN rc=%d device=%s\n",r,dev?"present":"absent");if(!r&&dev){printf("HAL_DEVICE version=%08x\n",dev->version);if(dev->close){int c=dev->close(dev);printf("HAL_CLOSE rc=%d\n",c);if(c)r=c;}}}
   dlclose(p);return r;
  }
  bool prime=argc==2&&!strcmp(argv[1],"--prime-7.3");
