@@ -88,7 +88,7 @@ static int sharkl5_power_off(struct phy *phy)
 static int sharkl5_power_on(struct phy *phy)
 {
 	struct sharkl5_phy *p = phy_get_drvdata(phy);
-	u32 status;
+	u32 status = 0;
 	int ret;
 
 	if (!p->pll.rate_khz)
@@ -122,9 +122,11 @@ static int sharkl5_power_on(struct phy *phy)
 				status & BIT(1), 3, 150000);
 	if (ret)
 		goto fail;
+	dev_info(&phy->dev, "display: PHY locked status=%#x rate=%u lanes=%u\n", status, p->pll.rate_khz, p->lanes);
 	p->powered = true;
 	return 0;
 fail:
+	dev_err(&phy->dev, "display: PHY power-on failed ret=%d status=%#x\n", ret, status);
 	sharkl5_power_off(phy);
 	return ret;
 }

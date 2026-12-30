@@ -835,7 +835,9 @@ static void sharkl5_bridge_pre_enable(struct drm_bridge *bridge,
                                      struct drm_atomic_commit *state)
 {
  struct sprd_dsi *dsi = container_of(bridge, struct sharkl5_dsi_bridge, bridge)->dsi;
- int ret = sharkl5_dsi_prepare(dsi);
+ int ret;
+ dev_info(dsi->host.dev, "display: host bridge pre-enable\n");
+ ret = sharkl5_dsi_prepare(dsi);
  if (ret) drm_err(dsi->drm, "SharkL5 DSI prepare failed: %d\n", ret);
 }
 
@@ -1044,8 +1046,8 @@ static int sprd_dsi_bind(struct device *dev, struct device *master, void *data)
 		return ret;
 
 	ret = sprd_dsi_bridge_init(dsi, dev);
-	if (ret)
-		return ret;
+ if (ret) return dev_err_probe(dev, ret, "display: DSI bridge bind failed\n");
+ dev_info(dev, "display: DSI bridge bound\n");
 
 	ret = sprd_dsi_context_init(dsi, dev);
 	if (ret)
@@ -1075,6 +1077,7 @@ static int sprd_dsi_host_attach(struct mipi_dsi_host *host,
 	struct sprd_dsi *dsi = host_to_dsi(host);
 	struct dsi_context *ctx = &dsi->ctx;
 
+	dev_info(host->dev, "display: DSI attach lanes=%u hs=%lu\n", slave->lanes, slave->hs_rate);
 	dsi->slave = slave;
 
 	if (slave->mode_flags & MIPI_DSI_MODE_VIDEO)
@@ -1089,7 +1092,12 @@ static int sprd_dsi_host_attach(struct mipi_dsi_host *host,
 	else
 		ctx->burst_mode = VIDEO_NON_BURST_WITH_SYNC_EVENTS;
 
-	return component_add(host->dev, &dsi_component_ops);
+ {
+  int ret = component_add(host->dev, &dsi_component_ops);
+  if (ret) return dev_err_probe(host->dev, ret, "display: DSI component add failed\n");
+  dev_info(host->dev, "display: DSI component added\n");
+  return 0;
+ }
 }
 
 static int sprd_dsi_host_detach(struct mipi_dsi_host *host,

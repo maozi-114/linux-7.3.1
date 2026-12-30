@@ -69,6 +69,7 @@ static int sprd_drm_bind(struct device *dev)
 	struct sprd_drm *sprd;
 	int ret;
 
+	dev_info(dev, "display: master bind begin\n");
 	sprd = devm_drm_dev_alloc(dev, &sprd_drm_drv, struct sprd_drm, drm);
 	if (IS_ERR(sprd))
 		return PTR_ERR(sprd);
@@ -106,6 +107,7 @@ static int sprd_drm_bind(struct device *dev)
 	/* init kms poll for handling hpd */
 	drm_kms_helper_poll_init(drm);
 
+	dev_info(dev, "display: components bound crtcs=%d\n", drm->mode_config.num_crtc);
 	ret = drm_dev_register(drm, 0);
 	if (ret < 0)
 		goto err_kms_helper_poll_fini;
@@ -135,9 +137,36 @@ static const struct component_master_ops drm_component_ops = {
 	.unbind = sprd_drm_unbind,
 };
 
+/* drm_of_component_probe passes CRTC ports, then encoder device nodes.
+ * DPU components belong to platform devices, not to their port children.
+ * Keep the established SharkL3 comparison unchanged.
+ */
+static int sharkl5_component_compare(struct device *dev, void *data)
+{
+ struct device_node *np = data;
+ bool match;
+
+ if (of_node_name_eq(np, "port"))
+  match = device_match_of_node(dev, np->parent);
+ else
+  match = device_match_of_node(dev, np);
+ if (match)
+  dev_info(dev, "display: component match %pOF\n", np);
+ return match;
+}
+
 static int sprd_drm_probe(struct platform_device *pdev)
 {
-	return drm_of_component_probe(&pdev->dev, component_compare_of, &drm_component_ops);
+ int ret;
+ bool sharkl5 = of_device_is_compatible(pdev->dev.of_node,
+                                      "sprd,sharkl5-display-subsystem");
+ dev_info(&pdev->dev, "display: master probe\n");
+ ret = drm_of_component_probe(&pdev->dev,
+          sharkl5 ? sharkl5_component_compare : component_compare_of,
+          &drm_component_ops);
+ if (ret) return dev_err_probe(&pdev->dev, ret, "display: master probe failed\n");
+ dev_info(&pdev->dev, "display: component master registered\n");
+ return 0;
 }
 
 static void sprd_drm_remove(struct platform_device *pdev)

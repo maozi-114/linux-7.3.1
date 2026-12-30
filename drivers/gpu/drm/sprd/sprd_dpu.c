@@ -366,6 +366,9 @@ static void sprd_dpu_layer(struct sprd_dpu *dpu, struct drm_plane_state *state)
 	layer_reg_wr(ctx, REG_LAY_ALPHA, alpha, index);
 	layer_reg_wr(ctx, REG_LAY_PITCH, pitch, index);
 
+ if (dpu->data && dpu->data->sharkl5)
+  dev_info_once(dpu->drm->dev, "display: first plane layer=%u format=%p4cc pitch=%u size=%ux%u\n",
+                index, &fb->format->format, fb->pitches[0], src_w, src_h);
 	format = drm_format_to_dpu(fb);
 	blend = drm_blend_to_dpu(state);
 	rotation = drm_rotation_to_dpu(state);
@@ -389,6 +392,9 @@ static void sprd_dpu_flip(struct sprd_dpu *dpu)
 	if (ctx->if_type == SPRD_DPU_IF_EDPI)
 		dpu_wait_stop_done(dpu);
 
+ if (dpu->data && dpu->data->sharkl5)
+  dev_info_once(dpu->drm->dev, "display: first atomic kickoff if=%u stopped=%u\n",
+                ctx->if_type, ctx->stopped);
 	/* update trigger and wait */
 	if (ctx->if_type == SPRD_DPU_IF_DPI) {
 		if (!ctx->stopped) {
@@ -778,6 +784,10 @@ static irqreturn_t sprd_dpu_isr(int irq, void *data)
 	u32 reg_val, int_mask = 0;
 
 	reg_val = readl(ctx->base + REG_DPU_INT_STS);
+ if (dpu->data && dpu->data->sharkl5 && (reg_val & BIT_DPU_INT_DONE))
+  dev_info_once(dpu->drm->dev, "display: first DPU DONE irq status=%#x\n", reg_val);
+ if (dpu->data && dpu->data->sharkl5 && (reg_val & BIT_DPU_INT_TE))
+  dev_info_once(dpu->drm->dev, "display: first DPU TE irq status=%#x\n", reg_val);
 
 	/* disable err interrupt */
 	if (reg_val & BIT_DPU_INT_ERR) {
@@ -881,8 +891,10 @@ static int sprd_dpu_bind(struct device *dev, struct device *master, void *data)
 	dev_set_drvdata(dev, dpu);
 
 	ret = sprd_dpu_context_init(dpu, dev);
-	if (ret)
-		return ret;
+ if (ret) return dev_err_probe(dev, ret, "display: DPU bind failed\n");
+ dev_info(dev, "display: DPU bound irq=%d core=%lu dpi=%lu\n", dpu->ctx.irq,
+          dpu->clocks_on ? clk_get_rate(dpu->clocks[1].clk) : 0,
+          dpu->clocks_on ? clk_get_rate(dpu->clocks[2].clk) : 0);
 
 	return 0;
 }
@@ -902,6 +914,7 @@ MODULE_DEVICE_TABLE(of, dpu_match_table);
 
 static int sprd_dpu_probe(struct platform_device *pdev)
 {
+	dev_info(&pdev->dev, "display: DPU component probe\n");
 	return component_add(&pdev->dev, &dpu_component_ops);
 }
 
