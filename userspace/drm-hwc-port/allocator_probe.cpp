@@ -7,6 +7,9 @@
 #include <cstdio>
 #include <cstring>
 #include <sys/utsname.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <xf86drm.h>
 #include "img_import.h"
 extern "C" struct android_namespace_t *android_get_exported_namespace(const char *);
 int main(int argc,char **argv) {
@@ -23,6 +26,10 @@ int main(int argc,char **argv) {
   int r=(!m||strcmp(m->id,HWC_HARDWARE_MODULE_ID)||!m->methods||!m->methods->open)?22:0;
   dlclose(p);return r;
  }
+ bool prime=argc==2&&!strcmp(argv[1],"--prime-7.3");
+ if(prime&&strncmp(u.release,"7.3",3)){puts("REFUSE PRIME on non-7.3 kernel");return 30;}
+ int drm=-1;
+ if(prime){drm=open("/dev/dri/card0",O_RDWR|O_CLOEXEC);if(drm<0){perror("drm open");return 31;}printf("MASTER initial=%d; never request master\n",drmIsMaster(drm));}
  int fail=0;
  const int widths[]={720,713,127};const int heights[]={1600,319,61};const int formats[]={1,2,5,4};
  for(int i=0;i<3;i++)for(int f:formats) {
@@ -38,6 +45,7 @@ int main(int argc,char **argv) {
    printf("LAYOUT w=%u h=%u fmt=%u fourcc=%08x pitch=%u pixel_stride=%u offset=%u usage=%llx fd=%d\n",v.width,v.height,v.hal_format,v.format,v.pitch,v.pixel_stride,v.offset,(unsigned long long)v.usage,v.dma_buf_fd);
    bool ok=v.width==(unsigned)widths[i]&&v.height==(unsigned)heights[i]&&v.hal_format==(unsigned)f&&v.pixel_stride==b->getStride();
    printf("ABI_COMPARE %s\n",ok?"PASS":"FAIL");if(!ok)fail++;
+   if(prime&&ok){img_drm_buffer bo{};int imp=img_drm_import(drm,&v,&bo);printf("PRIME_ADDFB rc=%d fb=%u gem=%u\n",imp,bo.fb_id,bo.gem_handle);if(imp)fail++;int rel=img_drm_release(drm,&bo);printf("PRIME_RELEASE rc=%d\n",rel);if(rel)fail++;}
   } else {
    // Metadata only. Do not print CPU addresses, stamps or unrelated descriptors.
    if(h && bytes==184) {
