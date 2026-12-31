@@ -144,19 +144,15 @@ pvr_fence_context_fences_dump(struct pvr_fence_context *fctx,
 		const char *timeline_value_str = "unknown timeline value";
 		const char *fence_value_str = "unknown fence value";
 
-		pvr_fence->base.ops->fence_value_str(&pvr_fence->base, value,
-						     sizeof(value));
+		snprintf(value, sizeof(value), "%llu", (u64)pvr_fence->base.seqno);
 		PVR_DUMPDEBUG_LOG(pfnDumpDebugPrintf, pvDumpDebugFile,
 				  " @%s", value);
 
 		if (is_pvr_fence(fence))
 			continue;
 
-		if (fence->ops->timeline_value_str) {
-			fence->ops->timeline_value_str(fence, value,
-						       sizeof(value));
-			timeline_value_str = value;
-		}
+		snprintf(value, sizeof(value), "%llu", (u64)fence->context);
+		timeline_value_str = value;
 
 		PVR_DUMPDEBUG_LOG(pfnDumpDebugPrintf, pvDumpDebugFile,
 				  " | %s: %s (driver: %s)",
@@ -164,11 +160,7 @@ pvr_fence_context_fences_dump(struct pvr_fence_context *fctx,
 				  timeline_value_str,
 				  fence->ops->get_driver_name(fence));
 
-		if (fence->ops->fence_value_str) {
-			fence->ops->fence_value_str(fence, value,
-						    sizeof(value));
-			fence_value_str = value;
-		}
+		snprintf(value, sizeof(value), "%llu", (u64)fence->seqno);
 
 		PVR_DUMPDEBUG_LOG(pfnDumpDebugPrintf, pvDumpDebugFile,
 				  " |  @%s (foreign)", value);
@@ -380,7 +372,7 @@ pvr_fence_context_create(void *dev_cookie,
 	fctx->fence_wq = fence_status_wq;
 
 	fctx->fence_context = dma_fence_context_alloc(1);
-	strlcpy(fctx->name, name, sizeof(fctx->name));
+	strscpy(fctx->name, name, sizeof(fctx->name));
 
 	srv_err = PVRSRVRegisterCmdCompleteNotify(&fctx->cmd_complete_handle,
 #if defined(PVRSRV_SYNC_CHECKPOINT_CCB)
@@ -586,8 +578,8 @@ pvr_fence_release(struct dma_fence *fence)
 const struct dma_fence_ops pvr_fence_ops = {
 	.get_driver_name = pvr_fence_get_driver_name,
 	.get_timeline_name = pvr_fence_get_timeline_name,
-	.fence_value_str = pvr_fence_fence_value_str,
-	.timeline_value_str = pvr_fence_timeline_value_str,
+
+
 	.enable_signaling = pvr_fence_enable_signaling,
 	.signaled = pvr_fence_is_signaled,
 	.wait = dma_fence_default_wait,
@@ -768,8 +760,8 @@ pvr_fence_foreign_release(struct dma_fence *fence)
 const struct dma_fence_ops pvr_fence_foreign_ops = {
 	.get_driver_name = pvr_fence_foreign_get_driver_name,
 	.get_timeline_name = pvr_fence_foreign_get_timeline_name,
-	.fence_value_str = pvr_fence_foreign_fence_value_str,
-	.timeline_value_str = pvr_fence_foreign_timeline_value_str,
+
+
 	.enable_signaling = pvr_fence_foreign_enable_signaling,
 	.wait = pvr_fence_foreign_wait,
 	.release = pvr_fence_foreign_release,
