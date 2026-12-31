@@ -33,7 +33,7 @@ cmd=[str(cxx),*flags,'-shared','-Wl,--no-undefined','-Wl,-soname,libhwc_mapper4_
      str(D/'candidate/platform/mapper4_bridge.cpp'),'-L'+str(libs),
      '-L'+str(D/'device-libs'),'-Wl,--no-as-needed',
      '-l:android.hardware.graphics.mapper@4.0.so','-l:libgralloctypes.so',
-     '-l:libhidlbase.so','-l:libutils.so','-l:libcutils.so','-l:liblog.so',
+     '-l:libhidlbase.so','-l:libutils.so','-l:libcutils.so','-l:liblog.so','-l:libhardware.so',
      '-nostdlib++','-l:libc++.so','-o',str(out/'libhwc_mapper4_bridge.so')]
 print('Build Mapper4 bridge with actual VNDK30 exported headers',flush=True)
 subprocess.run(cmd,check=True)

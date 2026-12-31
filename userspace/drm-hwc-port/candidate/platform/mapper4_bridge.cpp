@@ -2,6 +2,9 @@
 #define LOG_TAG "hwc-mapper4"
 #include "mapper4_bridge.h"
 #include "mapper4_format.h"
+#include "mapper4_stride.h"
+#include <hardware/gralloc.h>
+#include <hardware/gralloc1.h>
 #include <android/hardware/graphics/mapper/4.0/IMapper.h>
 #include <gralloctypes/Gralloc4.h>
 #include <cutils/native_handle.h>
@@ -65,6 +68,29 @@ static uint32_t component_fourcc(const PlaneLayout &plane, bool opaque) {
   *out={component.offsetInBits,component.sizeInBits};
  }
  return hwc_linear_rgb_fourcc(&packing,opaque);
+}
+static int gralloc_pixel_stride(const native_handle_t *handle, uint32_t *stride) {
+ // Use the same gralloc implementation and its standard GET_STRIDE contract.
+ // The Mapper-owned imported handle stays alive throughout this call.
+ static gralloc1_device_t *device = nullptr;
+ static GRALLOC1_PFN_GET_STRIDE get_stride = nullptr;
+ if (!device) {
+  const hw_module_t *module = nullptr;
+  int result = hw_get_module(GRALLOC_HARDWARE_MODULE_ID, &module);
+  if (result) return result;
+  hw_device_t *opened = nullptr;
+  result = module->methods->open(module, GRALLOC_HARDWARE_MODULE_ID, &opened);
+  if (result) return result;
+  if (!opened) return -ENODEV;
+  device = reinterpret_cast<gralloc1_device_t *>(opened);
+  get_stride = reinterpret_cast<GRALLOC1_PFN_GET_STRIDE>(device->getFunction(device, GRALLOC1_FUNCTION_GET_STRIDE));
+ }
+ if (!get_stride) return -ENOTSUP;
+ int32_t result = get_stride(device, handle, stride);
+ if (result != GRALLOC1_ERROR_NONE) {
+  ALOGE("stage=gralloc1-stride hal_error=%d", result); return -EINVAL;
+ }
+ return 0;
 }
 struct Imported {
  void *value = nullptr;
@@ -154,7 +180,31 @@ extern "C" int hwc_mapper4_import(const native_handle_t *raw, hwc_mapper4_buffer
       p.offsetInBytes < 0 || uint64_t(p.offsetInBytes) > UINT32_MAX || p.totalSizeInBytes <= 0) {
    ALOGE("stage=plane-layout plane=%zu invalid stride/offset/size", i); return -EINVAL;
   }
-  value.planes[i] = {fd, uint32_t(p.strideInBytes), uint32_t(p.offsetInBytes), uint64_t(p.totalSizeInBytes), modifier};
+  uint32_t pitch = uint32_t(p.strideInBytes);
+  // Correct only the observed invalid RGB byte pitch. Valid standard metadata
+  // and layouts that this packing helper cannot describe pass through unchanged.
+  if (planes.size()==1 && modifier==DRM_FORMAT_MOD_LINEAR &&
+      component_fourcc(p,false)!=DRM_FORMAT_INVALID && p.sampleIncrementInBits>0 &&
+      uint64_t(p.strideInBytes)<width*uint64_t(p.sampleIncrementInBits)/8) {
+   aidl::android::hardware::graphics::common::ExtendableType compression;
+   rc=query(imported.value,g4::MetadataType_Compression,&compression,g4::decodeCompression);
+   if(rc)return rc;
+   if(!same_type(compression,g4::Compression_None))return -EINVAL;
+   uint32_t pixels=0;
+   rc=gralloc_pixel_stride(static_cast<const native_handle_t *>(imported.value),&pixels);
+   if(rc)return rc;
+   rc=hwc_mapper4_rgb_pitch(width,uint64_t(p.strideInBytes),pixels,uint64_t(p.sampleIncrementInBits),&pitch);
+   if(rc<0)return rc;
+   uint64_t minimum=(height-1)*uint64_t(pitch)+width*uint64_t(p.sampleIncrementInBits)/8;
+   if(uint64_t(p.offsetInBytes)>value.allocation_size || minimum>value.allocation_size-uint64_t(p.offsetInBytes)) {
+    ALOGE("stage=stride-repair allocation too small minimum=%llu offset=%lld allocation=%llu",
+          (unsigned long long)minimum,(long long)p.offsetInBytes,(unsigned long long)value.allocation_size);
+    return -EINVAL;
+   }
+   ALOGI("stage=stride-corrected metadata=%lld gralloc1_pixels=%u increment=%lld pitch_bytes=%u",
+         (long long)p.strideInBytes,pixels,(long long)p.sampleIncrementInBits,pitch);
+  }
+  value.planes[i] = {fd, pitch, uint32_t(p.offsetInBytes), uint64_t(p.totalSizeInBytes), modifier};
  }
  value.imported_handle = imported.value; imported.value = nullptr;
  *out = value;
