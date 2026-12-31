@@ -12,6 +12,7 @@
 #include <xf86drm.h>
 #include "img_import.h"
 #include "kms_display_select.h"
+#include "abi160/handle_evidence.h"
 extern "C" struct android_namespace_t *android_get_exported_namespace(const char *);
 int main(int argc,char **argv) {
  // timeout uses SIGKILL: redirected stdout must survive a blocked allocator call.
@@ -56,13 +57,7 @@ int main(int argc,char **argv) {
    printf("ABI_COMPARE %s\n",ok?"PASS":"FAIL");if(!ok)fail++;
    if(prime&&ok){img_drm_buffer bo{};int imp=img_drm_import(drm,&v,&bo);printf("PRIME_ADDFB rc=%d fb=%u gem=%u\n",imp,bo.fb_id,bo.gem_handle);if(imp)fail++;int rel=img_drm_release(drm,&bo);printf("PRIME_RELEASE rc=%d\n",rel);if(rel)fail++;}
   } else {
-   // Metadata only. Do not print CPU addresses, stamps or unrelated descriptors.
-   if(h && bytes<=256 && bytes>=16) {
-    const unsigned char *p=(const unsigned char*)h;
-    for(int off=32;off<120 && off<(int)bytes;off+=4) {
-     int x;memcpy(&x,p+off,4);printf("WORD offset=%d value=%d\n",off,x);
-    }
-   }
+   img_handle_evidence(h,bytes);
    fail++;
   }
  }

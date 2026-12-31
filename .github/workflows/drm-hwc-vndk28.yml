@@ -29,7 +29,7 @@ jobs:
           cd userspace/drm-hwc-port
           python3 prepare.py
           python3 fix_present.py
-          python3 build.py
+          python3 abi160/build_probe.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
