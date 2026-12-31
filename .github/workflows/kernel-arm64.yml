@@ -1,70 +1,29 @@
-name: ARM64 kernel
+name: GPU KM Linux 7.3 candidate
 on:
-  push:
-    branches: [android-work]
   workflow_dispatch:
-    inputs:
-      profile:
-        description: Kernel configuration profile
-        type: choice
-        options: [generic, recovery]
-        default: generic
-      benchmark:
-        description: Cold then warm build with an isolated cache
-        type: boolean
-        default: false
 permissions:
   contents: read
-concurrency:
-  group: kernel-${{ github.ref }}
-  cancel-in-progress: false
 jobs:
-  build:
-    # Recovery commits use one explicit dispatch, avoiding a duplicate push build.
-    if: ${{ github.event_name != 'push' || !contains(github.event.head_commit.message, '[remote-recovery]') }}
+  compile:
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    env:
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
-      BENCHMARK: ${{ inputs.benchmark || false }}
-      KERNEL_PROFILE: ${{ inputs.profile || 'generic' }}
+    timeout-minutes: 70
     steps:
       - uses: actions/checkout@v4
-      - name: Install tools
+      - run: sudo apt-get update -qq && sudo apt-get install -y clang lld llvm make flex bison bc libssl-dev libelf-dev device-tree-compiler
+      - name: Configure and build full kernel
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y clang lld llvm make flex bison bc libssl-dev libelf-dev ccache device-tree-compiler libfdt-dev python3
-      - name: Identify toolchain
-        id: toolchain
-        run: |
-          echo "hash=$(clang --version | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - name: Restore compiler cache
-        if: ${{ !inputs.benchmark }}
-        id: cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: arm64-v2-${{ env.KERNEL_PROFILE }}-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: |
-            arm64-v2-${{ env.KERNEL_PROFILE }}-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-
-      - name: Build
-        run: bash ci/build.sh
-      - name: Save compiler cache
-        if: ${{ !cancelled() && !inputs.benchmark && steps.cache.outcome == 'success' }}
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: ${{ steps.cache.outputs.cache-primary-key }}
-      - name: Upload Image and measurements
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: kernel-${{ env.KERNEL_PROFILE }}-${{ github.sha }}-${{ github.run_attempt }}
-          path: dsh-out/
-          retention-days: 7
-      - name: Summary
+          make O=out ARCH=arm64 LLVM=1 defconfig
+          scripts/config --file out/.config -e DRM -e DMA_SHARED_BUFFER -e SYNC_FILE -e DEBUG_FS -e MODULES
+          make O=out ARCH=arm64 LLVM=1 olddefconfig
+          make -j$(nproc) O=out ARCH=arm64 LLVM=1 Image modules > kernel-build.log 2>&1
+      - name: Build real PowerVR KM
+        run: make -k -j$(nproc) -C out ARCH=arm64 LLVM=1 M=$GITHUB_WORKSPACE/drivers/gpu/pvr modules > gpu-build.log 2>&1
+      - uses: actions/upload-artifact@v4
         if: always()
-        run: |
-          cat dsh-out/source-commit.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
-          cat dsh-out/timing.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
-          cat dsh-out/ccache-*.txt >> "$GITHUB_STEP_SUMMARY" 2>/dev/null || true
+        with:
+          name: gpu-km-${{ github.sha }}
+          path: |
+            *build.log
+            out/.config
+            out/Module.symvers
+            drivers/gpu/pvr/*.ko
