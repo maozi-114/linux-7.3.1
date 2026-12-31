@@ -7,6 +7,7 @@
 #define PVRSRV_MODNAME "pvrsrvkm"
 #define PVRSYNC_MODNAME "pvr_sync"
 #define SUPPORT_RGX 1
+#define SUPPORT_WORKLOAD_ESTIMATION 1
 #define RELEASE
 #define SUPPORT_PHYSMEM_TEST
 #define RGX_BVNC_CORE_KM_HEADER "cores/rgxcore_km_22.102.54.38.h"

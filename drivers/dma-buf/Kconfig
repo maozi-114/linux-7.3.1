@@ -68,4 +68,12 @@ menuconfig DMABUF_HEAPS
 
 source "drivers/dma-buf/heaps/Kconfig"
 
+config SPRD_ION_COMPAT
+	bool "SPRD fd-only ION compatibility over CMA dma-bufs"
+	depends on ARM64 && DMA_SHARED_BUFFER && DMA_CMA
+	help
+	  Provide the vendor 4.14 fd-only /dev/ion allocation, heap query and
+	  physical-address ABI using real contiguous CMA-backed dma-bufs.
+	  No legacy handles, secure heaps or synthetic fences are provided.
+
 endmenu

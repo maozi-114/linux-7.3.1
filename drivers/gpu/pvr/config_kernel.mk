@@ -15,6 +15,7 @@ override PVRSYNC_MODNAME := pvr_sync
 override PVR_BUILD_DIR := sharkl3_android
 override PVR_BUILD_TYPE := release
 override SUPPORT_RGX := 1
+override SUPPORT_WORKLOAD_ESTIMATION := 1
 override PVR_SYSTEM := rgx_sprd
 override PVR_LOADER :=
 override BUILD := release

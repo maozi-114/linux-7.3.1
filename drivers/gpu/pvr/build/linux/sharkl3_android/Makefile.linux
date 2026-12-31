@@ -10,6 +10,9 @@ KERNEL_COMPONENTS := srvkm
 SUPPORT_NATIVE_FENCE_SYNC := 1
 SUPPORT_LINUX_DVFS := 0
 SUPPORT_PDVFS := 0
+# Vendor DDK 1.13 UM advertises bit 8; build the matching KM implementation.
+# Workload estimation does not require proactive DVFS.
+SUPPORT_WORKLOAD_ESTIMATION := 1
 SUPPORT_ION := 0
 include ../config/preconfig.mk
 include ../config/core.mk
