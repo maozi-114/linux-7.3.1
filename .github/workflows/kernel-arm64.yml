@@ -1,4 +1,4 @@
-name: GPU fixed recovery config objects
+name: GPU fixed recovery final Image
 on:
   workflow_dispatch:
 permissions:
@@ -10,13 +10,13 @@ concurrency:
 jobs:
   objects:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 90
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
     steps:
       - uses: actions/checkout@v4
       - name: Install tools
-        run: sudo apt-get update -qq && sudo apt-get install -y clang lld llvm make flex bison bc libssl-dev libelf-dev ccache ripgrep
+        run: sudo apt-get update -qq && sudo apt-get install -y clang lld llvm make flex bison bc libssl-dev libelf-dev ccache ripgrep device-tree-compiler
       - name: Verify original compiler
         id: toolchain
         run: |
@@ -35,8 +35,8 @@ jobs:
           path: out
           key: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-
-      - name: Fixed config prepare and GPU objects only
-        run: bash ci/gpu-fixed-build.sh
+      - name: Single final Image with restored GPU objects
+        run: bash ci/gpu-final-image.sh
       - uses: actions/cache/save@v4
         if: ${{ !cancelled() && steps.ccache.outcome == 'success' }}
         with:
@@ -50,6 +50,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: gpu-fixed-objects-${{ github.sha }}-${{ github.run_attempt }}
+          name: gpu-final-image-${{ github.sha }}-${{ github.run_attempt }}
           path: dsh-out/
           retention-days: 7
