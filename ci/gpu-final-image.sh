@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$GITHUB_WORKSPACE"
-EXPECTED=ff20a6e8e612fbf82a185e7a8ceec9413e6d978ce0f1a0835cd25713cd0e2d3e
+EXPECTED=215b6776fac63cd07f614095d1e501ad983324ed22a0a9c2940938e09d2ad39c
 mkdir -p dsh-out
 export CCACHE_DIR="$PWD/.ccache" CCACHE_BASEDIR="$PWD" KCONFIG_NOSILENTUPDATE=1
 ccache --set-config=compiler_check=content
@@ -18,6 +18,11 @@ finish() {
  exit "$result"
 }
 trap finish EXIT
+sha256sum out/.config > dsh-out/restored-config.sha256
+# Only authorized delta is REGULATOR_SC2730=y, preserve every other config byte.
+cp out/.config dsh-out/restored.config
+cp ci/configs/gpu-fixed.config out/.config
+diff -u dsh-out/restored.config out/.config > dsh-out/config-delta.diff || test "$?" -eq 1
 check > dsh-out/config-before-check.txt
 ccache --show-stats > dsh-out/ccache-before.txt
 test -s out/drivers/gpu/pvr/built-in.a
@@ -36,6 +41,6 @@ check > dsh-out/config-build-check.txt
 cp out/arch/arm64/boot/Image dsh-out/Image
 llvm-nm -u out/vmlinux > dsh-out/vmlinux-undefined.txt
 llvm-nm -n out/vmlinux > dsh-out/vmlinux.nm
-llvm-nm -u out/drivers/gpu/pvr/pvrsrvkm.o > dsh-out/gpu-undefined-inputs.txt
+llvm-nm -u out/drivers/gpu/pvr/built-in.a > dsh-out/gpu-undefined-inputs.txt
 cp out/System.map dsh-out/System.map
 (cd dsh-out && sha256sum Image kernel.config > SHA256SUMS)

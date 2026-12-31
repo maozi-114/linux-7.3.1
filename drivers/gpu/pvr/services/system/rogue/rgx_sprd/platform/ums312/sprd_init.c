@@ -94,12 +94,14 @@ static int power_update(struct ums312_power_reg *reg, bool set)
                            set ? reg->mask : 0);
 }
 
-static int power_on(void)
+static int power_on(struct device *dev)
 {
- int err, i;
+ int err, rollback, i;
  if (gpu.powered) return 0;
- err = regulator_enable(gpu.supply);
- if (err) return err;
+ /* Shipping consumer is shared DCDC_MODEM; legacy Sharkl5 never toggles
+  * this regulator. Require the boot rail on; never change its voltage/state. */
+ err = regulator_is_enabled(gpu.supply);
+ if (err <= 0) return err < 0 ? err : -EIO;
  err = power_update(&gpu.top, false);
  if (err) goto supply_off;
  err = power_update(&gpu.dust, false);
@@ -117,13 +119,15 @@ static int power_on(void)
  return 0;
 clocks_off:
  while (i--) clk_disable_unprepare(gpu.clocks[i]);
- power_update(&gpu.automatic, false);
+ rollback = power_update(&gpu.automatic, false);
+ if (rollback) dev_err(dev, "GPU rollback auto failed: %d\n", rollback);
 dust_off:
- power_update(&gpu.dust, true);
+ rollback = power_update(&gpu.dust, true);
+ if (rollback) dev_err(dev, "GPU rollback dust failed: %d\n", rollback);
 top_off:
- power_update(&gpu.top, true);
+ rollback = power_update(&gpu.top, true);
+ if (rollback) dev_err(dev, "GPU rollback top failed: %d\n", rollback);
 supply_off:
- regulator_disable(gpu.supply);
  return err;
 }
 
@@ -139,17 +143,14 @@ static int power_off(void)
  if (err && !ret) ret = err;
  err = power_update(&gpu.automatic, false);
  if (err && !ret) ret = err;
- if (!ret) {
-  ret = regulator_disable(gpu.supply);
-  if (!ret) gpu.powered = false;
- }
+ if (!ret) gpu.powered = false;
  return ret;
 }
 
 static PVRSRV_ERROR pre_power(IMG_HANDLE data, PVRSRV_DEV_POWER_STATE next,
  PVRSRV_DEV_POWER_STATE previous, IMG_BOOL forced)
 {
- if (next == PVRSRV_DEV_POWER_STATE_ON && next != previous && power_on())
+ if (next == PVRSRV_DEV_POWER_STATE_ON && next != previous && power_on(gpu.dev))
   return PVRSRV_ERROR_DEVICE_POWER_CHANGE_FAILURE;
  return PVRSRV_OK;
 }
@@ -204,7 +205,7 @@ PVRSRV_ERROR RgxSprdInit(PVRSRV_DEVICE_CONFIG *config,
  timing->ui32ActivePMLatencyms = SYS_RGX_ACTIVE_POWER_LATENCY_MS;
  config->pfnPrePowerState = pre_power;
  config->pfnPostPowerState = post_power;
- err = power_on();
+ err = power_on(dev);
  if (err) goto clocks_put;
  gpu.dev = dev;
  return PVRSRV_OK;
@@ -212,7 +213,8 @@ clocks_put:
  while (i--) clk_put(gpu.clocks[i]);
 fail:
  dev_err(dev, "GPU platform resources/power failed: %d\n", err);
- return PVRSRV_ERROR_INIT_FAILURE;
+ return err == -EPROBE_DEFER ? PVRSRV_ERROR_PROBE_DEFER :
+        PVRSRV_ERROR_INIT_FAILURE;
 }
 
 /* Timer-correlation diagnostic hook. Read only documented DT resources;

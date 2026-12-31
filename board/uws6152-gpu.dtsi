@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Review candidate: include after existing PMIC/eMMC/display fragments.
+ * Source: board/running-fdt.dts gpu@60000000 and phandles 0x02/04/0a/0e/54.
+ * No DVFS/QoS/assigned-rate changes. Shipping rail and PLL mapping verified against legacy sources.
+ */
+&{/soc} {
+ gpu_aon_clk: clock-controller@32080000 {
+  compatible = "sprd,sharkl5-aonapb-clk";
+  reg = <0 0x32080000 0 0x1000>;
+  clocks = <&ph_1d>;
+  #clock-cells = <1>;
+ };
+ gpu_clk_syscon: syscon@60100000 {
+  compatible = "syscon";
+  reg = <0 0x60100000 0 0x10000>;
+ };
+ gpu_clk: gpu-clk {
+  compatible = "sprd,sharkl5-gpu-clk";
+  sprd,syscon = <&gpu_clk_syscon>;
+  clocks = <&gpu_aon_clk 38>;
+  #clock-cells = <1>;
+ };
+ gpu_candidate: gpu@60000000 {
+  compatible = "sprd,rogue";
+  reg = <0 0x60000000 0 0x100000>;
+  interrupts = <0 60 4>;
+  /* Original phandle 0x0a is DCDC_MODEM, NOT DCDC_GPU. */
+  gpu-supply = <&gpu_shipping_supply>;
+  syscons = <&emmc_ph_2 0x30 0x02000000>,
+            <&emmc_ph_2 0x28 0x02000000>,
+            <&emmc_ph_2 0x28 0x01000000>;
+  syscon-names = "top_force_shutdown", "rgx_dust_force_shutdown",
+                 "rgx_dust_auto_shutdown";
+  clocks = <&pmic_aon_gate 8>, <&gpu_clk 0>, <&gpu_clk 1>,
+           <&gpu_clk 2>, <&gpu_clk 3>, <&gpu_clk 4>;
+  status = "okay";
+ };
+};
+&{/soc/aon/spi@32100000/pmic@0} {
+ regulators {
+  /* Linux sc2730 descriptor of_match is dcdc-modem; vendor node DCDC_MODEM. */
+  gpu_shipping_supply: dcdc-modem {
+   regulator-name = "vddmodem";
+   /* Deliberately omit voltage constraints: preserve boot voltage. */
+  };
+ };
+};

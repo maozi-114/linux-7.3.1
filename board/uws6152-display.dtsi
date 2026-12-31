@@ -11,9 +11,9 @@
   compatible = "syscon";
   reg = <0 0x20100000 0 0x10000>;
  };
- display_pll_syscon: syscon@323f0000 {
+ display_pll_syscon: syscon@323e0000 {
   compatible = "syscon";
-  reg = <0 0x323f0000 0 0x10000>;
+  reg = <0 0x323e0000 0 0x10000>;
  };
  display_pll: pll2 {
   compatible = "sprd,sharkl5-gc-pll";

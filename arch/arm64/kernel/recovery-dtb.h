@@ -67,7 +67,7 @@ static void __init recovery_prepare_fdt(phys_addr_t loader_fdt)
 	}
 	/* Copy and validate while loader storage is mapped; no pointer escapes. */
 	args_len = recovery_merge_bootargs(args, sizeof(args), loader_args,
-					   args_len, CONFIG_CMDLINE);
+					   args_len, CONFIG_CMDLINE " regulator_ignore_unused");
 	if (args_len < 0)
 		panic("recovery-dtb: bootargs merge failed: %d", args_len);
 	for (i = 0; i < 2; i++) {
