@@ -372,7 +372,7 @@ pvr_fence_context_create(void *dev_cookie,
 	fctx->fence_wq = fence_status_wq;
 
 	fctx->fence_context = dma_fence_context_alloc(1);
-	strscpy(fctx->name, name, sizeof(fctx->name));
+	pvr_strlcpy(fctx->name, name, sizeof(fctx->name));
 
 	srv_err = PVRSRVRegisterCmdCompleteNotify(&fctx->cmd_complete_handle,
 #if defined(PVRSRV_SYNC_CHECKPOINT_CCB)

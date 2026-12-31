@@ -1212,7 +1212,7 @@ static INLINE PVRSRV_ERROR CacheOpValidateVAOffset(PMR *psPMR,
 	}
 	else if (mm)
 	{
-		down_read(&mm->mmap_sem);
+		down_read(&mm->mmap_lock);
 
 		vma = find_vma(mm, (unsigned long)(uintptr_t)pvAddr);
 
@@ -1228,7 +1228,7 @@ static INLINE PVRSRV_ERROR CacheOpValidateVAOffset(PMR *psPMR,
 			pvAddr = NULL;
 		}
 
-		up_read(&mm->mmap_sem);
+		up_read(&mm->mmap_lock);
 	}
 #endif
 

@@ -181,7 +181,7 @@ static int pvr_sync_open(struct inode *inode, struct file *file)
 	if (!timeline)
 		goto err_out;
 
-	strscpy(timeline->name, task_comm, sizeof(timeline->name));
+	pvr_strlcpy(timeline->name, task_comm, sizeof(timeline->name));
 	timeline->file = file;
 	timeline->is_sw = false;
 
@@ -369,7 +369,7 @@ pvr_sync_create_fence(const char *fence_name,
 		err = PVRSRV_ERROR_OUT_OF_MEMORY;
 		goto err_destroy_fence;
 	}
-	strscpy(sync_file_user_name(sync_file),
+	pvr_strlcpy(sync_file_user_name(sync_file),
 		pvr_fence->name,
 		sizeof(sync_file_user_name(sync_file)));
 	dma_fence_put(&pvr_fence->base);
@@ -675,9 +675,9 @@ static long pvr_sync_ioctl_rename(struct pvr_sync_timeline *timeline,
 	}
 
 	data.szName[sizeof(data.szName) - 1] = '\0';
-	strscpy(timeline->name, data.szName, sizeof(timeline->name));
+	pvr_strlcpy(timeline->name, data.szName, sizeof(timeline->name));
 	if (timeline->hw_fence_context)
-		strscpy(timeline->hw_fence_context->name, data.szName,
+		pvr_strlcpy(timeline->hw_fence_context->name, data.szName,
 			sizeof(timeline->hw_fence_context->name));
 
 err:
@@ -904,7 +904,7 @@ enum PVRSRV_ERROR pvr_sync_init(struct device *dev)
 	pvr_sync_data.sync_checkpoint_ops.pfnCheckState = pvr_sync_check_state;
 	pvr_sync_data.sync_checkpoint_ops.pfnSignalWaiters = NULL;
 #endif /* defined(PVRSRV_SYNC_CHECKPOINT_CCB) */
-	strscpy(pvr_sync_data.sync_checkpoint_ops.pszImplName, "pvr_sync_file", SYNC_CHECKPOINT_IMPL_MAX_STRLEN);
+	pvr_strlcpy(pvr_sync_data.sync_checkpoint_ops.pszImplName, "pvr_sync_file", SYNC_CHECKPOINT_IMPL_MAX_STRLEN);
 #if defined(PDUMP)
 	pvr_sync_data.sync_checkpoint_ops.pfnSyncFenceGetCheckpoints = pvr_sync_fence_get_checkpoints;
 #endif
