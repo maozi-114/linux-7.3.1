@@ -34,16 +34,16 @@ while read -r obj; do test -s "$obj"; done < dsh-out/restored-gpu-members.txt
 test -s out/vmlinux
 test -s out/arch/arm64/boot/Image
 test -s out/include/generated/autoconf.h
-test -s out/drivers/gpu/pvr/pvr_drm.o
+test -s out/drivers/gpu/pvr/kernel/drivers/staging/imgtec/pvr_drm.o
 # Generate the unchanged embedded DT required by the original immutable configuration.
 dtc -I dts -O dtb -i board -o board/uws6152-recovery.dtb board/uws6152-recovery.dts > dsh-out/dtc.log 2>&1
 sha256sum board/uws6152-recovery.dtb > dsh-out/embedded-dtb.sha256
 clang --version > dsh-out/compiler.txt
 git rev-parse HEAD > dsh-out/source-commit.txt
-printf '%s\n' "make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 drivers/gpu/pvr/pvr_drm.o" > dsh-out/object-target.txt
-make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 drivers/gpu/pvr/pvr_drm.o > dsh-out/pvr_drm-build.log 2>&1
+printf '%s\n' "make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 drivers/gpu/pvr/kernel/drivers/staging/imgtec/pvr_drm.o" > dsh-out/object-target.txt
+make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 drivers/gpu/pvr/kernel/drivers/staging/imgtec/pvr_drm.o > dsh-out/pvr_drm-build.log 2>&1
 check > dsh-out/config-object-check.txt
-cp out/drivers/gpu/pvr/pvr_drm.o dsh-out/pvr_drm.o
+cp out/drivers/gpu/pvr/kernel/drivers/staging/imgtec/pvr_drm.o dsh-out/pvr_drm.o
 sha256sum dsh-out/pvr_drm.o > dsh-out/pvr_drm.sha256
 echo PASS > dsh-out/object-result.txt
 ccache --show-stats > dsh-out/ccache-after-object.txt
