@@ -3,7 +3,7 @@ import os,subprocess,json
 D=Path(__file__).parent;O=D/'out';O.mkdir(exist_ok=True)
 ndk=Path(os.environ['ANDROID_NDK_HOME']);tool=ndk/'toolchains/llvm/prebuilt/linux-x86_64/bin'
 cc=str(tool/'aarch64-linux-android28-clang');cxx=cc+'++'
-H=D/'android-headers';inc=[D/'candidate/include',D/'candidate/platform',Path('/usr/include/libdrm')]
+H=D/'android-headers';inc=[D,D/'candidate/include',D/'candidate/platform',Path('/usr/include/libdrm')]
 for p in H.rglob('include'):
  if p.is_dir():inc.append(p)
 flags=['-fPIC','-O2','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-Wno-missing-field-initializers','-DANDROID','-DHWC2_USE_CPP11','-DHWC2_INCLUDE_STRINGIFICATION','-D_LIBCPP_ABI_NAMESPACE=__1']

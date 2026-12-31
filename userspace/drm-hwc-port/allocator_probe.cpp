@@ -11,13 +11,17 @@
 #include <unistd.h>
 #include <xf86drm.h>
 #include "img_import.h"
+#include "kms_display_select.h"
 extern "C" struct android_namespace_t *android_get_exported_namespace(const char *);
 int main(int argc,char **argv) {
+ // timeout uses SIGKILL: redirected stdout must survive a blocked allocator call.
+ setvbuf(stdout,nullptr,_IONBF,0);
+ setvbuf(stderr,nullptr,_IONBF,0);
  struct utsname u{};uname(&u);printf("KERNEL %s\n",u.release);
  // LOAD ONLY: no HAL open is called; HWC open would create DRM/master threads.
  if(argc==3 && (!strcmp(argv[1],"--load-only")||!strcmp(argv[1],"--load-default")||!strcmp(argv[1],"--open-7.3"))) {
   bool do_open=!strcmp(argv[1],"--open-7.3");
-  if(do_open&&strncmp(u.release,"7.3",3)){puts("REFUSE HAL open outside 7.3");return 32;}
+  if(do_open&&!kms_kernel_73(u.release)){puts("REFUSE HAL open outside 7.3");return 32;}
   bool def=do_open||!strcmp(argv[1],"--load-default");
   auto getns=(android_namespace_t*(*)(const char*))dlsym(RTLD_DEFAULT,"android_get_exported_namespace");
   auto ns=getns?getns("sphal"):nullptr;printf("SPHAL_NAMESPACE %s\n",ns?"present":"absent");
@@ -31,12 +35,13 @@ int main(int argc,char **argv) {
   dlclose(p);return r;
  }
  bool prime=argc==2&&!strcmp(argv[1],"--prime-7.3");
- if(prime&&strncmp(u.release,"7.3",3)){puts("REFUSE PRIME on non-7.3 kernel");return 30;}
+ if(prime&&!kms_kernel_73(u.release)){puts("REFUSE PRIME on non-7.3 kernel");return 30;}
  int drm=-1;
- if(prime){drm=open("/dev/dri/card0",O_RDWR|O_CLOEXEC);if(drm<0){perror("drm open");return 31;}puts("PRIME only; never requests DRM master or performs modeset");}
+ if(prime){drm=kms_display_select(nullptr);if(drm<0){perror("display DRM selection");return 31;}puts("PRIME only; never requests DRM master or performs modeset");}
  int fail=0;
  const int widths[]={720,713,127};const int heights[]={1600,319,61};const int formats[]={1,2,5,4};
  for(int i=0;i<3;i++)for(int f:formats) {
+  printf("ALLOC_BEGIN w=%d h=%d format=%d\n",widths[i],heights[i],f);
   android::sp<android::GraphicBuffer> b=new android::GraphicBuffer(widths[i],heights[i],f,1,
     (uint64_t)(GRALLOC_USAGE_HW_RENDER|GRALLOC_USAGE_HW_COMPOSER|GRALLOC_USAGE_HW_FB),"drm-img-abi-probe");
   int r=b->initCheck();printf("ALLOC w=%d h=%d format=%d status=%d stride=%u\n",widths[i],heights[i],f,r,b->getStride());
@@ -61,5 +66,6 @@ int main(int argc,char **argv) {
    fail++;
   }
  }
+ if(drm>=0)close(drm);
  printf("RESULT failures=%d\n",fail);return fail?1:0;
 }

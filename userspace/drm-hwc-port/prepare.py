@@ -33,4 +33,8 @@ cc_library_shared {
     // Pie GraphicBufferMapper uses full dimensions/usage signature.
 }
 ''';p.write_text(s)
+# Keep display selection reproducible when regenerating candidate from upstream.
+for n in ['drmdevice.cpp', 'resourcemanager.cpp']:
+ shutil.copy2(D/'display-selection'/n,T/'drm'/n)
+shutil.copy2(D/'kms_display_select.h',T/'include/kms_display_select.h')
 print('prepared candidate; ABI enable property defaults to false')
