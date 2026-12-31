@@ -215,6 +215,33 @@ fail:
  return PVRSRV_ERROR_INIT_FAILURE;
 }
 
+/* Timer-correlation diagnostic hook. Read only documented DT resources;
+ * never copy Sharkl3 status registers or fatal BUG_ONs onto Sharkl5. */
+void CheckGpuPowClkState(PVRSRV_DEVICE_NODE *psDeviceNode);
+void CheckGpuPowClkState(PVRSRV_DEVICE_NODE *psDeviceNode)
+{
+ unsigned int top, dust;
+ int err;
+ (void)psDeviceNode;
+ if (!gpu.dev) return;
+ if (!gpu.powered) {
+  dev_warn_ratelimited(gpu.dev, "GPU timer correlation while platform is powered off\n");
+  return;
+ }
+ err = regmap_read(gpu.top.map, gpu.top.offset, &top);
+ if (err) {
+  dev_warn_ratelimited(gpu.dev, "GPU top power read failed: %d\n", err);
+  return;
+ }
+ err = regmap_read(gpu.dust.map, gpu.dust.offset, &dust);
+ if (err) {
+  dev_warn_ratelimited(gpu.dev, "GPU dust power read failed: %d\n", err);
+  return;
+ }
+ if ((top & gpu.top.mask) || (dust & gpu.dust.mask))
+  dev_warn_ratelimited(gpu.dev, "GPU force shutdown asserted: top=%#x dust=%#x\n", top, dust);
+}
+
 void RgxSprdDeInit(void)
 {
  int i;
