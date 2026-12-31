@@ -1,33 +1,55 @@
-name: GPU KM Linux 7.3 candidate
+name: GPU fixed recovery config objects
 on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
+concurrency:
+  group: gpu-fixed-objects-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  compile:
+  objects:
     runs-on: ubuntu-24.04
-    timeout-minutes: 70
+    timeout-minutes: 12
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -qq && sudo apt-get install -y clang lld llvm make flex bison bc libssl-dev libelf-dev device-tree-compiler
-      - uses: actions/cache@v4
+      - name: Install tools
+        run: sudo apt-get update -qq && sudo apt-get install -y clang lld llvm make flex bison bc libssl-dev libelf-dev ccache ripgrep
+      - name: Verify original compiler
+        id: toolchain
+        run: |
+          hash=$(clang --version | sha256sum | cut -d' ' -f1)
+          test "$hash" = 3635b8631d4ebcd8ed7586f4e01e7a6b44407de9d38db6e01daca9c242ed7a53
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: ccache
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: arm64-v2-recovery-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: arm64-v2-recovery-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-
+      - uses: actions/cache/restore@v4
+        id: objects
         with:
           path: out
-          key: gpu-linux73-kernel-min-v2
-      - name: Configure and build full kernel
-        run: |
-          make O=out ARCH=arm64 LLVM=1 allnoconfig
-          scripts/config --file out/.config -e 64BIT -e MMU -e SMP -e OF -e OF_ADDRESS -e OF_IRQ -e ARM_GIC -e ARM_GIC_V3 -e PCI -e DRM -e DMA_SHARED_BUFFER -e SYNC_FILE -e DEBUG_FS -e MODULES -e FW_LOADER -e REGMAP -e MFD_SYSCON -e COMMON_CLK -e REGULATOR -e PM -e HZ_100 -e PRINTK -e SYSFS -e PROC_FS -e KALLSYMS -e EXPERT
-          make O=out ARCH=arm64 LLVM=1 olddefconfig
-          make -j$(nproc) O=out ARCH=arm64 LLVM=1 Image modules > kernel-build.log 2>&1
-      - name: Build real PowerVR KM
-        run: make -k -j$(nproc) -C out ARCH=arm64 LLVM=1 M=$GITHUB_WORKSPACE/drivers/gpu/pvr modules > gpu-build.log 2>&1
-      - uses: actions/upload-artifact@v4
-        if: always()
+          key: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-
+      - name: Fixed config prepare and GPU objects only
+        run: bash ci/gpu-fixed-build.sh
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.ccache.outcome == 'success' }}
         with:
-          name: gpu-km-${{ github.sha }}
-          path: |
-            *build.log
-            out/.config
-            out/Module.symvers
-            drivers/gpu/pvr/*.ko
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.ccache.outputs.cache-primary-key }}
+      - uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.objects.outcome == 'success' }}
+        with:
+          path: out
+          key: ${{ steps.objects.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: gpu-fixed-objects-${{ github.sha }}-${{ github.run_attempt }}
+          path: dsh-out/
+          retention-days: 7
