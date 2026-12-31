@@ -53,7 +53,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <linux/err.h>
 #include <linux/slab.h>
 #include <linux/dma-buf.h>
+#include <linux/module.h>
 #include <linux/scatterlist.h>
+
+MODULE_IMPORT_NS("DMA_BUF");
 
 #include "img_types.h"
 #include "img_defs.h"
