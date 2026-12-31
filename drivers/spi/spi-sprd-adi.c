@@ -386,10 +386,9 @@ static void sprd_adi_set_wdt_rst_mode(void *p)
 #endif
 }
 
-static int sprd_adi_restart(struct sprd_adi *sadi, unsigned long mode,
-			    const char *cmd, struct sprd_adi_wdg *wdg)
+static u32 sprd_adi_reboot_reason(const char *cmd)
 {
-	u32 val, reboot_mode = 0;
+	u32 reboot_mode;
 
 	if (!cmd)
 		reboot_mode = HWRST_STATUS_NORMAL;
@@ -419,6 +418,14 @@ static int sprd_adi_restart(struct sprd_adi *sadi, unsigned long mode,
 		reboot_mode = HWRST_STATUS_FACTORYTEST;
 	else
 		reboot_mode = HWRST_STATUS_NORMAL;
+
+	return reboot_mode;
+}
+
+static int sprd_adi_restart(struct sprd_adi *sadi, unsigned long mode,
+			    const char *cmd, struct sprd_adi_wdg *wdg)
+{
+	u32 val, reboot_mode = sprd_adi_reboot_reason(cmd);
 
 	/* Record the reboot mode */
 	sprd_adi_read(sadi, wdg->rst_sts, &val);
@@ -495,12 +502,8 @@ static int sprd_adi_update_bits(struct sprd_adi *sadi, u32 reg,
 static int sprd_adi_restart_sharkl5(struct sys_off_data *data)
 {
 	struct sprd_adi *sadi = data->cb_data;
-	u32 reason = HWRST_STATUS_NORMAL;
+	u32 reason = sprd_adi_reboot_reason(data->cmd);
 	int ret;
-
-	/* emergency_restart() passes no command; preserve normal boot mode. */
-	if (data->cmd && !strcmp(data->cmd, "panic"))
-		reason = HWRST_STATUS_PANIC;
 
 	ret = sprd_adi_update_bits(sadi, SC2730_RST_STATUS,
 				   HWRST_STATUS_WATCHDOG, reason);

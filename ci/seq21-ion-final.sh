@@ -19,6 +19,7 @@ test -s out/Module.symvers
 echo 'ad0e2c9904a859759d210cac4d60f9936e03a4d6cae2831699e00db9f15e56ce  out/.config' | sha256sum -c -
 cp out/.config dsh-out/restored.config
 dtc -I dts -O dtb -i board -o board/uws6152-recovery.dtb board/uws6152-recovery.dts > dsh-out/dtc.log 2>&1
+make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 drivers/spi/spi-sprd-adi.o > dsh-out/spi-object.log 2>&1 || { tail -n 80 dsh-out/spi-object.log; exit 1; }
 printf '%s\n' "make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 Image" > dsh-out/build-target.txt
 make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 Image > dsh-out/build.log 2>&1 || { tail -n 80 dsh-out/build.log; exit 1; }
 cmp dsh-out/restored.config out/.config
