@@ -1,0 +1,15 @@
+# Standalone Linux KM configuration; no AOSP or legacy ION dependency.
+ARCH ?= arm64
+BUILD ?= release
+RGX_BVNC ?= 22.102.54.38
+PVR_SYSTEM := rgx_sprd
+BOARD_NAME := ums312
+LDM_PLATFORM := 1
+MULTIARCH := 64only
+KERNEL_COMPONENTS := srvkm
+SUPPORT_NATIVE_FENCE_SYNC := 1
+SUPPORT_LINUX_DVFS := 0
+SUPPORT_PDVFS := 0
+SUPPORT_ION := 0
+include ../config/preconfig.mk
+include ../config/core.mk

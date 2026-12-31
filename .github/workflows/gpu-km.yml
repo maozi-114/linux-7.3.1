@@ -1,0 +1,29 @@
+name: GPU KM Linux 7.3 candidate
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 70
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y clang lld llvm make flex bison bc libssl-dev libelf-dev device-tree-compiler
+      - name: Configure and build full kernel
+        run: |
+          make O=out ARCH=arm64 LLVM=1 defconfig
+          scripts/config --file out/.config -e DRM -e DMA_SHARED_BUFFER -e SYNC_FILE -e DEBUG_FS -e MODULES
+          make O=out ARCH=arm64 LLVM=1 olddefconfig
+          make -j$(nproc) O=out ARCH=arm64 LLVM=1 Image modules > kernel-build.log 2>&1
+      - name: Build real PowerVR KM
+        run: make -k -j$(nproc) -C out ARCH=arm64 LLVM=1 M=$GITHUB_WORKSPACE/drivers/gpu/pvr modules > gpu-build.log 2>&1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gpu-km-${{ github.sha }}
+          path: |
+            *build.log
+            out/.config
+            out/Module.symvers
+            drivers/gpu/pvr/*.ko
