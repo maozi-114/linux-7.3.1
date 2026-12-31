@@ -6,7 +6,7 @@ static inline size_t pvr_strlcpy(char *dst, const char *src, size_t size)
 {
  size_t len = strlen(src);
  if (size) {
-  size_t count = min(len, size - 1);
+  size_t count = len < size - 1 ? len : size - 1;
   memcpy(dst, src, count);
   dst[count] = '\0';
  }
