@@ -36,10 +36,10 @@ check_config > dsh-out/config-prepare-check.txt
 for f in include/generated/autoconf.h include/config/auto.conf include/generated/utsrelease.h include/generated/asm-offsets.h arch/arm64/include/generated/uapi/asm/unistd_64.h scripts/basic/fixdep; do
  test -s "out/$f" || { echo "Missing prepared header/tool: out/$f"; exit 2; }
 done
-printf '%s\n' "make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 drivers/gpu/pvr/pvrsrvkm.o" > dsh-out/target.txt
-make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 drivers/gpu/pvr/pvrsrvkm.o > dsh-out/gpu-build.log 2>&1
+printf '%s\n' "make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 drivers/gpu/pvr/" > dsh-out/target.txt
+make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 drivers/gpu/pvr/ > dsh-out/gpu-build.log 2>&1
 check_config > dsh-out/config-build-check.txt
-test -s out/drivers/gpu/pvr/pvrsrvkm.o
-llvm-readelf -h out/drivers/gpu/pvr/pvrsrvkm.o > dsh-out/elf-header.txt
-sha256sum out/drivers/gpu/pvr/pvrsrvkm.o > dsh-out/gpu-objects.sha256
-cp out/drivers/gpu/pvr/pvrsrvkm.o dsh-out/
+test -s out/drivers/gpu/pvr/built-in.a
+llvm-ar t out/drivers/gpu/pvr/built-in.a > dsh-out/gpu-object-members.txt
+sha256sum out/drivers/gpu/pvr/built-in.a > dsh-out/gpu-objects.sha256
+cp out/drivers/gpu/pvr/built-in.a dsh-out/
