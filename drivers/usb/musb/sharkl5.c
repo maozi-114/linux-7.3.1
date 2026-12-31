@@ -65,6 +65,7 @@ static int sharkl5_probe(struct platform_device *pdev)
  struct platform_device_info info = {
   .name = "musb-hdrc", .id = PLATFORM_DEVID_AUTO,
   .parent = dev, .res = pdev->resource, .num_res = pdev->num_resources,
+  .fwnode = of_fwnode_handle(dev->of_node), .of_node_reused = true,
   .data = &pdata, .size_data = sizeof(pdata),
  };
  int ret;
