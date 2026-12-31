@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT. Build separately against real VNDK30 headers. */
 #define LOG_TAG "hwc-mapper4"
 #include "mapper4_bridge.h"
+#include "mapper4_format.h"
 #include <android/hardware/graphics/mapper/4.0/IMapper.h>
 #include <gralloctypes/Gralloc4.h>
 #include <cutils/native_handle.h>
@@ -46,6 +47,24 @@ static int free_handle(void *handle) {
  Error e = ret;
  if (e != Error::NONE) { ALOGE("stage=freeBuffer hal_error=%d", int(e)); return -EINVAL; }
  return 0;
+}
+static bool same_type(const aidl::android::hardware::graphics::common::ExtendableType &a,
+                      const aidl::android::hardware::graphics::common::ExtendableType &b) {
+ return a.name==b.name&&a.value==b.value;
+}
+static uint32_t component_fourcc(const PlaneLayout &plane, bool opaque) {
+ hwc_rgb_packing packing{};packing.increment=plane.sampleIncrementInBits;
+ for(const auto &component:plane.components) {
+  hwc_rgb_component *out=nullptr;
+  if(same_type(component.type,g4::PlaneLayoutComponentType_R))out=&packing.r;
+  else if(same_type(component.type,g4::PlaneLayoutComponentType_G))out=&packing.g;
+  else if(same_type(component.type,g4::PlaneLayoutComponentType_B))out=&packing.b;
+  else if(same_type(component.type,g4::PlaneLayoutComponentType_A))out=&packing.a;
+  else return DRM_FORMAT_INVALID;
+  if(out->bits)return DRM_FORMAT_INVALID;
+  *out={component.offsetInBits,component.sizeInBits};
+ }
+ return hwc_linear_rgb_fourcc(&packing,opaque);
 }
 struct Imported {
  void *value = nullptr;
@@ -99,6 +118,27 @@ extern "C" int hwc_mapper4_import(const native_handle_t *raw, hwc_mapper4_buffer
  GET(PixelFormatModifier, modifier); GET(Usage, value.usage);
  GET(AllocationSize, value.allocation_size); GET(ProtectedContent, value.protected_content);
  GET(PlaneLayouts, planes);
+ // Some IMG metadata blocks leave FourCC unset. Recover only from explicit
+ // standard channel packing when metadata confirms uncompressed linear memory.
+ if(value.fourcc==DRM_FORMAT_INVALID) {
+  aidl::android::hardware::graphics::common::ExtendableType compression;
+  GET(Compression, compression);
+  if(modifier==DRM_FORMAT_MOD_LINEAR&&same_type(compression,g4::Compression_None)&&planes.size()==1) {
+   bool opaque=requested==android::hardware::graphics::common::V1_2::PixelFormat::RGBX_8888;
+   value.fourcc=component_fourcc(planes[0],opaque);
+   if(value.fourcc!=DRM_FORMAT_INVALID)
+    ALOGI("stage=fourcc-derived requested=%d fourcc=%08x from=standard-plane-components",int(requested),value.fourcc);
+  }
+  if(value.fourcc==DRM_FORMAT_INVALID) {
+   ALOGE("stage=fourcc-missing requested=%d modifier=%llu planes=%zu cannot derive packing",int(requested),(unsigned long long)modifier,planes.size());
+   for(size_t i=0;i<planes.size();++i) {
+    ALOGE("stage=plane-evidence plane=%zu increment=%lld pitch=%lld offset=%lld",i,(long long)planes[i].sampleIncrementInBits,(long long)planes[i].strideInBytes,(long long)planes[i].offsetInBytes);
+    for(const auto &c:planes[i].components)
+     ALOGE("stage=component-evidence type=%s:%lld offset=%lld bits=%lld",c.type.name.c_str(),(long long)c.type.value,(long long)c.offsetInBits,(long long)c.sizeInBits);
+   }
+   return -ENOTSUP;
+  }
+ }
 #undef GET
  if (!width || !height || width > UINT32_MAX || height > UINT32_MAX) return -EOVERFLOW;
  if (value.protected_content) { ALOGE("stage=protected-content secure display path unavailable"); return -ENOTSUP; }

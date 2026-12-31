@@ -11,6 +11,8 @@ tool=Path(os.environ['ANDROID_NDK_HOME'])/'toolchains/llvm/prebuilt/linux-x86_64
 cxx=tool/'aarch64-linux-android30-clang++'
 out=D/'out'
 out.mkdir(exist_ok=True)
+subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-I/usr/include/libdrm','-I'+str(D/'candidate/platform'),str(D/'abi160/test_mapper4_format.c'),'-o',str(out/'test-mapper4-format')],check=True)
+subprocess.run([str(out/'test-mapper4-format')],check=True)
 # Include actual exported headers; generated HIDL and stable AIDL types stay intact.
 roots=set()
 for h in headers.rglob('*.h'):
@@ -25,7 +27,7 @@ for h in headers.rglob('*.h'):
 ordered=sorted(roots,key=lambda p:(0 if 'include_vndk' in p.parts else 1,str(p)))
 flags=['-std=c++17','-fPIC','-O2','-Wall','-Wextra','-Werror','-Wno-unused-parameter',
        '-Wno-deprecated-declarations','-DANDROID','-D_LIBCPP_ABI_NAMESPACE=__1',
-       '-I'+str(D/'candidate/platform')]
+       '-I'+str(D/'candidate/platform'),'-I/usr/include/libdrm']
 flags += ['-I'+str(p) for p in ordered]
 cmd=[str(cxx),*flags,'-shared','-Wl,--no-undefined','-Wl,-soname,libhwc_mapper4_bridge.so',
      str(D/'candidate/platform/mapper4_bridge.cpp'),'-L'+str(libs),
