@@ -13,11 +13,11 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: out
-          key: gpu-linux73-kernel-v1
+          key: gpu-linux73-kernel-min-v2
       - name: Configure and build full kernel
         run: |
-          make O=out ARCH=arm64 LLVM=1 defconfig
-          scripts/config --file out/.config -e DRM -e DMA_SHARED_BUFFER -e SYNC_FILE -e DEBUG_FS -e MODULES
+          make O=out ARCH=arm64 LLVM=1 allnoconfig
+          scripts/config --file out/.config -e 64BIT -e MMU -e SMP -e OF -e OF_ADDRESS -e OF_IRQ -e ARM_GIC -e ARM_GIC_V3 -e PCI -e DRM -e DMA_SHARED_BUFFER -e SYNC_FILE -e DEBUG_FS -e MODULES -e FW_LOADER -e REGMAP -e MFD_SYSCON -e COMMON_CLK -e REGULATOR -e PM -e HZ_100 -e PRINTK -e SYSFS -e PROC_FS -e KALLSYMS -e EXPERT
           make O=out ARCH=arm64 LLVM=1 olddefconfig
           make -j$(nproc) O=out ARCH=arm64 LLVM=1 Image modules > kernel-build.log 2>&1
       - name: Build real PowerVR KM
