@@ -131,6 +131,7 @@ int pvr_drm_load(struct drm_device *ddev, unsigned long flags)
 		err = -ENOMEM;
 		goto err_exit;
 	}
+	mutex_init(&priv->open_lock);
 	ddev->dev_private = priv;
 
 	if (!ddev->dev->dma_parms)
@@ -226,7 +227,13 @@ static int pvr_drm_open(struct drm_device *ddev, struct drm_file *dfile)
 		return -ENOENT;
 	}
 
+	/* Modern DRM does not serialise concurrent primary/render opens.
+	 * Keep the INIT check, RGX setup and failure finalisation in one critical
+	 * section: another opener must observe ACTIVE or BAD, never partial init.
+	 */
+	mutex_lock(&priv->open_lock);
 	err = PVRSRVDeviceOpen(priv->dev_node, dfile);
+	mutex_unlock(&priv->open_lock);
 	if (err)
 		module_put(THIS_MODULE);
 

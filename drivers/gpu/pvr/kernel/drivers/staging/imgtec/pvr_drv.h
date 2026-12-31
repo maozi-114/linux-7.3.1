@@ -56,6 +56,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #endif
 
 #include <linux/pm.h>
+#include <linux/mutex.h>
 
 struct file;
 struct _PVRSRV_DEVICE_NODE_;
@@ -65,6 +66,8 @@ struct vm_area_struct;
 /* This structure is used to store Linux specific per-device information. */
 struct pvr_drm_private {
 	struct _PVRSRV_DEVICE_NODE_ *dev_node;
+	/* Serialise first-open device initialisation across primary/render files. */
+	struct mutex open_lock;
 
 	/*
 	 * This is needed for devices that don't already have their own dma
