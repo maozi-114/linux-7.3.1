@@ -1,0 +1,7 @@
+/vendor/etc/dsu_capture.sh: OK
+/vendor/etc/rec_return_capture.sh: OK
+/vendor/bin/dsu_recorder: OK
+/vendor/lib64/hw/hwcomposer.drm_img.so: OK
+/dev/block/platform/soc/soc:ap-apb/71400000.sdio/by-name/vendor /vendor ext4 ro,seclabel,relatime,data=ordered 0 0
+1105
+805

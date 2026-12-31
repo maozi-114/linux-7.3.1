@@ -1,0 +1,2 @@
+LOCAL_HWC_SELECTOR_GRALLOC rc=0 id=gralloc
+LOCAL_HWC_DIRECT_GRALLOC rc=0 id=gralloc

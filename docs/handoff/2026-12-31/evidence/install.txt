@@ -1,0 +1,6 @@
+9831bc1966a3853a9c9fdde0e503325d933bea44a7b2725181f88f0824464e1c  /vendor/lib64/libdrm_hwc_select.so
+49984da9f0a5e6a8d24454c42126ea855dee0899a50d82d288f9a9d4f5c3a837  /vendor/bin/egl73-diagnostic/egl73_probe
+/vendor/etc/dsu_capture.sh: OK
+/vendor/etc/rec_return_capture.sh: OK
+/vendor/bin/dsu_recorder: OK
+/vendor/lib64/hw/hwcomposer.drm_img.so: OK

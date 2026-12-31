@@ -1,0 +1,40 @@
+EGL73_BEGIN boot=ffcc37b6-e608-490b-8e80-2d839293014c
+Thu Jan  1 00:00:43 GMT 1970
+uid=0(root) gid=0(root) groups=0(root),1000(system),1003(graphics) context=u:r:vendor_shell:s0
+fe6aec9c80de4f15243a3c28fdcdc9015708294175f26f29cedfb3cd2629760a  /vendor/bin/egl73-diagnostic/egl73-launch
+49984da9f0a5e6a8d24454c42126ea855dee0899a50d82d288f9a9d4f5c3a837  /vendor/bin/egl73-diagnostic/egl73_probe
+PRIVATE_NS self=mnt:[4026532224] init=mnt:[4026531832] pid=520 kernel=7.3.1-logpersist-v1+
+EXEC probe-only via private /system/bin/surfaceflinger; no SF instance
+KERNEL 7.3.1-logpersist-v1+
+MODE 7.3-auto
+PROP ro.build.fingerprint=Phh/treble_arm64_bvN/phhgsi_arm64_ab:12/SQ1D.220105.007/cool02050511:userdebug/release-keys
+PROP ro.vndk.version=28
+PROP ro.hardware.egl=
+PROP ro.opengles.version=196610
+PROP debug.renderengine.backend=
+PROP ro.surface_flinger.protected_contents=
+PROP ro.surface_flinger.supports_background_blur=
+NAMESPACE default=0xeb084f71d4d8 sphal=0xeb084e3e0850 vndk=0xeb084e3e0900
+GETDISPLAY 0x1 error=0x3000
+INITIALIZE ok=1 version=1.4 error=0x3000
+EGL_VENDOR=Android
+EGL_VERSION=1.4 Android META-EGL
+EGL_EXTENSIONS=EGL_ANDROID_front_buffer_auto_refresh EGL_ANDROID_get_frame_timestamps EGL_ANDROID_get_native_client_buffer EGL_ANDROID_presentation_time EGL_EXT_surface_CTA861_3_metadata EGL_EXT_surface_SMPTE2086_metadata EGL_KHR_get_all_proc_addresses EGL_KHR_swap_buffers_with_damage EGL_ANDROID_image_native_buffer EGL_ANDROID_native_fence_sync EGL_ANDROID_recordable EGL_EXT_buffer_age EGL_EXT_create_context_robustness EGL_EXT_pixel_format_float EGL_EXT_yuv_surface EGL_IMG_context_priority EGL_KHR_create_context EGL_KHR_fence_sync EGL_KHR_gl_colorspace EGL_KHR_gl_renderbuffer_image EGL_KHR_gl_texture_2D_image EGL_KHR_gl_texture_3D_image EGL_KHR_gl_texture_cubemap_image EGL_KHR_image EGL_KHR_image_base EGL_KHR_mutable_render_buffer EGL_KHR_no_config_context EGL_KHR_partial_update EGL_KHR_surfaceless_context EGL_KHR_wait_sync 
+BIND_API ok=0 error=0x300c
+FLAGS no_config=1 protected=0 priority_high=0x3101 realtime=0 surfaceless=1
+NO_CONFIG_CONTEXTS_BEGIN
+TRY pre-config-no-config config=0x0 share=0x0 attrs=0x3098,0x3,0x3038,
+RESULT pre-config-no-config context=0x0 error=0x3004
+TRY pre-config-no-config config=0x0 share=0x0 attrs=0x3098,0x3,0x3100,0x3101,0x3038,
+RESULT pre-config-no-config context=0x0 error=0x3004
+TRY pre-config-no-config config=0x0 share=0x0 attrs=0x3098,0x3,0x3100,0x3102,0x3038,
+RESULT pre-config-no-config context=0x0 error=0x3004
+TRY pre-config-no-config config=0x0 share=0x0 attrs=0x3098,0x2,0x3038,
+RESULT pre-config-no-config context=0x0 error=0x3004
+TRY pre-config-no-config config=0x0 share=0x0 attrs=0x3098,0x2,0x3100,0x3101,0x3038,
+RESULT pre-config-no-config context=0x0 error=0x3004
+TRY pre-config-no-config config=0x0 share=0x0 attrs=0x3098,0x2,0x3100,0x3102,0x3038,
+RESULT pre-config-no-config context=0x0 error=0x3004
+NO_CONFIG_CONTEXTS_END
+CHOOSE_CONFIG_BEGIN
+EGL73_EXIT=138
