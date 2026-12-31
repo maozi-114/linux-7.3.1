@@ -1,4 +1,4 @@
-name: GPU DRM open fix object then final Image
+name: ION compat single object only
 on:
   workflow_dispatch:
 permissions:
@@ -28,15 +28,21 @@ jobs:
         with:
           path: ${{ env.CCACHE_DIR }}
           key: arm64-v2-recovery-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: arm64-v2-recovery-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-52892700975-1
+          restore-keys: arm64-v2-recovery-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-52897141329-1
       - uses: actions/cache/restore@v4
         id: objects
         with:
           path: out
           key: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-52892700975-1
-      - name: Verify pvr_drm.o then single final Image
-        run: bash ci/gpu-final-image.sh
+          restore-keys: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-52897141329-1
+      - name: Verify real ION compat single object
+        run: |
+          mkdir -p dsh-out
+          ccache --show-stats > dsh-out/ccache-before.txt
+          python3 ci/ion-object.py
+      - name: Cache statistics
+        if: ${{ !cancelled() }}
+        run: ccache --show-stats > dsh-out/ccache-after.txt
       - uses: actions/cache/save@v4
         if: ${{ !cancelled() && steps.ccache.outcome == 'success' }}
         with:
@@ -50,6 +56,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: gpu-final-image-${{ github.sha }}-${{ github.run_attempt }}
+          name: ion-object-${{ github.sha }}-${{ github.run_attempt }}
           path: dsh-out/
           retention-days: 7
