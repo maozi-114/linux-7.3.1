@@ -62,14 +62,15 @@ static int img160_decode(const unsigned char *p,size_t bytes,
   * never fd size or the fact that metadata is also a dma-buf. */
  if(word(p,116)!=1||word(p,120)!=2||word(p,124)!=0||word(p,128)!=2||
     word(p,132)!=0||word(p,136)!=1||word(p,140)!=0)return -ENOTSUP;
- /* Exact observed display usages: original 0x1a00, SF client target
-  * 0x1b00, and bootanimation 0x0b00. HW_TEXTURE is a consumer hint, not
-  * a modifier. Actual linear layout, fd roles and bounds remain checked.
-  * Unknown CPU/private/protected usage combinations remain unsupported. */
- uint32_t usage=(uint32_t)word(p,32);
- if((usage!=0x1a00U&&usage!=0x1b00U&&usage!=0x0b00U)||
-    word(p,52)||word(p,56)||word(p,60)||word(p,64)!=1)return -ENOTSUP;
- v.usage=(uint32_t)word(p,32);v.width=(uint32_t)word(p,36);
+ /* Usage is a set of producer/consumer hints, not a layout identifier.
+  * Preserve it without whitelisting combinations. Determine importability
+  * from the actual format, plane layout, fd roles and export bounds below.
+  * Protected buffers require a secure path this backend does not provide;
+  * reject before mapping metadata. GRALLOC_USAGE_PROTECTED is bit 14. */
+ v.usage=(uint32_t)word(p,32);
+ if(v.usage&(1ULL<<14))return -ENOTSUP;
+ if(word(p,52)||word(p,56)||word(p,60)||word(p,64)!=1)return -ENOTSUP;
+ v.width=(uint32_t)word(p,36);
  v.height=(uint32_t)word(p,40);v.hal_format=(uint32_t)word(p,44);
  bpp=(uint32_t)word(p,48);
  switch(v.hal_format){

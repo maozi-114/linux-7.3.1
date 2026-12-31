@@ -5,7 +5,7 @@ __file__=str(D/'build.py')
 exec((D/'build.py').read_text().split("src=[D/'candidate/drmhwctwo.cpp']")[0])
 # Restore verified objects from the exact currently deployed build, never kernel.
 with tarfile.open(D/'fix25/objects.tar.gz') as t:t.extractall(O)
-# Regression covers all three observed usages and retains fail-closed layout checks.
+# Regression varies usage independently of layout; protected content remains unsupported.
 subprocess.run(['cc','-std=c11','-O2','-Wall','-Wextra','-Werror','-I/usr/include/libdrm','-I'+str(D),str(D/'abi160/test160.c'),'-o',str(O/'test160-host')],check=True)
 subprocess.run([str(O/'test160-host')],check=True)
 subprocess.run([cxx,*flags,'-std=c++14','-c',str(D/'candidate/drm/resourcemanager.cpp'),'-o',str(O/'resourcemanager.o')],check=True)

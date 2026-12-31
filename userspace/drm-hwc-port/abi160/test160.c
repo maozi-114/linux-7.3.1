@@ -43,19 +43,33 @@ static void w(int o,int v){memcpy(h+o,&v,4);}
 static void init(void){memset(h,0,sizeof h);w(0,12);w(4,2);w(8,35);w(12,5);w(16,6);w(20,-1);w(32,6656);w(36,713);w(40,319);w(44,1);w(48,32);w(64,1);w(68,720);w(80,320);w(116,1);w(120,2);w(128,2);w(136,1);metadata[0]=0x6d657461;}
 static int decode(void){struct img_drm_layout v;return img_drm_decode(h,sizeof h,3,&v);}
 int main(void){struct img_drm_layout v;struct img_drm_buffer b={0};assert(lseek(5,0,SEEK_CUR)==-1&&errno==EINVAL);assert(lseek(5,1,SEEK_END)==-1&&errno==EINVAL);assert(lseek(5,0,SEEK_SET)==0);seek_invalid_calls=0;init();assert(!decode());assert(seek_end_calls==2&&seek_invalid_calls==0);assert(!img_drm_decode(h,160,3,&v));assert(v.pitch==2880&&v.offset==0&&v.pixel_stride==720&&v.dma_buf_fd==5);assert(!img_drm_import(0,&v,&b));assert(prime_calls==1&&prime_fd==5);assert(!img_drm_release(0,&b));
- unsigned usages[]={0x1a00,0x1b00,0x0b00};
- for(unsigned u=0;u<sizeof(usages)/sizeof(usages[0]);u++){
-  for(int fmt=1;fmt<=5;fmt++){if(fmt==3)continue;init();w(32,usages[u]);w(44,fmt);w(48,fmt==4?16:32);assert(!img_drm_decode(h,160,3,&v));assert(v.usage==usages[u]);}
-  init();w(32,usages[u]);w(52,1);assert(decode()==-ENOTSUP);
-  init();w(32,usages[u]);w(120,4);assert(decode()==-ENOTSUP);
-  init();w(32,usages[u]);pixel_size--;assert(decode()==-EOVERFLOW);pixel_size++;
-  init();w(32,usages[u]|0x4000);assert(decode()==-ENOTSUP);
-  w(32,usages[u]|0x80000000U);assert(decode()==-ENOTSUP);
-  w(32,usages[u]|3);assert(decode()==-ENOTSUP);
+ /* The same buffer layout must decode identically across usage hints,
+  * not just the three values seen in a particular boot. */
+ uint32_t seed=0x1284abcdU;
+ for(unsigned u=0;u<164;u++){
+  seed=seed*1664525U+1013904223U;
+  uint32_t usage=u<32?(1U<<u):u==32?0:u==33?0x1a00U:
+                 u==34?0x1b00U:u==35?0x0b00U:seed;
+  usage&=~0x4000U;
+  for(int fmt=1;fmt<=5;fmt++){
+   if(fmt==3)continue;
+   init();w(44,fmt);w(48,fmt==4?16:32);
+   struct img_drm_layout expected;assert(!img_drm_decode(h,160,3,&expected));
+   w(32,usage);assert(!img_drm_decode(h,160,3,&v));
+   assert(v.usage==usage);expected.usage=usage;
+   assert(!memcmp(&v,&expected,sizeof(v)));
+  }
+  init();w(32,usage);w(52,1);assert(decode()==-ENOTSUP);
+  init();w(32,usage);w(120,4);assert(decode()==-ENOTSUP);
+  init();w(32,usage);pixel_size--;assert(decode()==-EOVERFLOW);pixel_size++;
+  init();w(32,usage|0x4000U);
+  int before_sync=sync_start,before_unmaps=unmaps;
+  assert(decode()==-ENOTSUP);
+  assert(sync_start==before_sync&&unmaps==before_unmaps);
  }
  init();
  for(size_t n=0;n<160;n++)assert(img_drm_decode(h,n,3,&v));
- int fields[]={20,32,44,48,52,56,60,64,72,76,84,88,100,104,108,112,116,120,124,128,132,136,140};
+ int fields[]={20,44,48,52,56,60,64,72,76,84,88,100,104,108,112,116,120,124,128,132,136,140};
  for(unsigned i=0;i<sizeof(fields)/sizeof(fields[0]);i++){int o=fields[i];int saved=word(h,o);w(o,saved+7);assert(decode());w(o,saved);}
  w(12,6);w(16,5);assert(decode());init();alias=1;assert(decode());alias=0;
  pixel_size--;assert(decode()==-EOVERFLOW);pixel_size++;meta_size=527;assert(decode());meta_size=4096;
