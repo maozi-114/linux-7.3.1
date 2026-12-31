@@ -27,7 +27,7 @@ jobs:
           ANDROID_NDK_HOME: /tmp/android-ndk-r23c
         run: |
           cd userspace/drm-hwc-port
-          python3 abi160/build_check.py
+          python3 abi160/build_finalize.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

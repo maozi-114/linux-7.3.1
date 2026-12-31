@@ -609,6 +609,14 @@ HWC2::Error DrmHwcTwo::HwcDisplay::CreateComposition(bool test) {
   for (std::pair<const uint32_t, DrmHwcTwo::HwcLayer *> &l : z_map) {
     DrmHwcLayer layer;
     l.second->PopulateDrmLayer(&layer);
+    // Metadata CPU synchronization may wait on the producer reservation fence.
+    // Bound the producer wait before the importer maps metadata; retain the
+    // original fence for the KMS IN_FENCE_FD submission too.
+    if (layer.acquire_fence.get() >= 0 &&
+        sync_wait(layer.acquire_fence.get(), 1000) < 0) {
+      ALOGE("Acquire fence failed before metadata import: %d", errno);
+      return HWC2::Error::NoResources;
+    }
     int ret = layer.ImportBuffer(importer_.get());
     if (ret) {
       ALOGE("Failed to import layer, ret=%d", ret);
