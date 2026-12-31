@@ -56,8 +56,11 @@ int ResourceManager::Init() {
     return ret ? ret : -ENODEV;
   }
 
-  return hw_get_module(GRALLOC_HARDWARE_MODULE_ID,
-                       (const hw_module_t **)&gralloc_);
+  // IMG imports mapper-owned dma-bufs directly; it never uses a legacy
+  // gralloc_module_t. In a RTLD_LOCAL HWC, the process selector may not see
+  // libhardware through RTLD_NEXT. Do not load an unused legacy HAL here.
+  ALOGI("IMG resource initialization complete: %u displays", num_displays_);
+  return 0;
 }
 
 int ResourceManager::AddDrmDevice(std::string path) {

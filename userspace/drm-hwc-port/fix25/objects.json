@@ -1,0 +1,1 @@
+["drmhwctwo.o", "drmdisplaycomposition.o", "drmdisplaycompositor.o", "drmconnector.o", "drmcrtc.o", "drmdevice.o", "drmencoder.o", "drmeventlistener.o", "drmmode.o", "drmplane.o", "drmproperty.o", "resourcemanager.o", "vsyncworker.o", "autolock.o", "hwcutils.o", "worker.o", "platform.o", "platformimg.o", "img_import.o"]
