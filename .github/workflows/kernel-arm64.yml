@@ -10,6 +10,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -y clang lld llvm make flex bison bc libssl-dev libelf-dev device-tree-compiler
+      - uses: actions/cache@v4
+        with:
+          path: out
+          key: gpu-linux73-kernel-v1
       - name: Configure and build full kernel
         run: |
           make O=out ARCH=arm64 LLVM=1 defconfig

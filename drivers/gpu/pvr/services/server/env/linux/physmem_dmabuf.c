@@ -79,6 +79,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 #include "kernel_compatibility.h"
 
+/* Linux 7.3 uses iosys_map and requires reservation locking for vmap.
+ * This driver imports system RAM; reject IO mappings instead of dereferencing
+ * an __iomem pointer as normal RAM. */
+#include <linux/iosys-map.h>
+static void *pvr_dma_buf_vmap(struct dma_buf *buf)
+{
+ struct iosys_map map = IOSYS_MAP_INIT_VADDR(NULL);
+ int err = dma_buf_vmap_unlocked(buf, &map);
+ if (err) return ERR_PTR(err);
+ if (map.is_iomem) {
+  dma_buf_vunmap_unlocked(buf, &map);
+  return ERR_PTR(-EOPNOTSUPP);
+ }
+ return map.vaddr;
+}
+static void pvr_dma_buf_vunmap(struct dma_buf *buf, void *addr)
+{
+ struct iosys_map map = IOSYS_MAP_INIT_VADDR(addr);
+ dma_buf_vunmap_unlocked(buf, &map);
+}
+
 /*
  * dma_buf_ops
  *
@@ -238,7 +259,7 @@ static PVRSRV_ERROR PMRFinalizeDmaBuf(PMR_IMPL_PRIVDATA pvPriv)
 
 	psPrivData->ui32PhysPageCount = 0;
 
-	dma_buf_unmap_attachment(psAttachment, psSgTable, DMA_BIDIRECTIONAL);
+	dma_buf_unmap_attachment_unlocked(psAttachment, psSgTable, DMA_BIDIRECTIONAL);
 
 
 	if (psPrivData->bPoisonOnFree)
@@ -260,7 +281,7 @@ static PVRSRV_ERROR PMRFinalizeDmaBuf(PMR_IMPL_PRIVDATA pvPriv)
 		}
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
-		pvKernAddr = dma_buf_vmap(psDmaBuf);
+		pvKernAddr = pvr_dma_buf_vmap(psDmaBuf);
 		if (!pvKernAddr)
 		{
 			PVR_DPF((PVR_DBG_ERROR,
@@ -272,7 +293,7 @@ static PVRSRV_ERROR PMRFinalizeDmaBuf(PMR_IMPL_PRIVDATA pvPriv)
 
 		memset(pvKernAddr, PVRSRV_POISON_ON_FREE_VALUE, psDmaBuf->size);
 
-		dma_buf_vunmap(psDmaBuf, pvKernAddr);
+		pvr_dma_buf_vunmap(psDmaBuf, pvKernAddr);
 #else
 		for (i = 0; i < psDmaBuf->size / PAGE_SIZE; i++)
 		{
@@ -400,7 +421,7 @@ PMRAcquireKernelMappingDataDmaBuf(PMR_IMPL_PRIVDATA pvPriv,
 		goto fail;
 	}
 
-	pvKernAddr = dma_buf_vmap(psDmaBuf);
+	pvKernAddr = pvr_dma_buf_vmap(psDmaBuf);
 	if (IS_ERR_OR_NULL(pvKernAddr))
 	{
 		eError = PVRSRV_ERROR_PMR_NO_KERNEL_MAPPING;
@@ -430,7 +451,7 @@ static void PMRReleaseKernelMappingDataDmaBuf(PMR_IMPL_PRIVDATA pvPriv,
 	void *pvKernAddr = hHandle;
 	int err;
 
-	dma_buf_vunmap(psDmaBuf, pvKernAddr);
+	pvr_dma_buf_vunmap(psDmaBuf, pvKernAddr);
 
 	do {
 		err = dma_buf_end_cpu_access(psDmaBuf, DMA_BIDIRECTIONAL);
@@ -566,7 +587,7 @@ PhysmemCreateNewDmaBufBackedPMR(PVRSRV_DEVICE_NODE *psDevNode,
 		}
 
 #if (LINUX_VERSION_CODE >= KERNEL_VERSION(5, 6, 0))
-		pvKernAddr = dma_buf_vmap(psDmaBuf);
+		pvKernAddr = pvr_dma_buf_vmap(psDmaBuf);
 		if (!pvKernAddr)
 		{
 			PVR_DPF((PVR_DBG_ERROR,
@@ -590,7 +611,7 @@ PhysmemCreateNewDmaBufBackedPMR(PVRSRV_DEVICE_NODE *psDevNode,
 			memset(pvKernAddr, PVRSRV_POISON_ON_ALLOC_VALUE, psDmaBuf->size);
 		}
 
-		dma_buf_vunmap(psDmaBuf, pvKernAddr);
+		pvr_dma_buf_vunmap(psDmaBuf, pvKernAddr);
 #else
 		for (i = 0; i < psDmaBuf->size / PAGE_SIZE; i++)
 		{
@@ -628,7 +649,7 @@ PhysmemCreateNewDmaBufBackedPMR(PVRSRV_DEVICE_NODE *psDevNode,
 		} while (err == -EAGAIN || err == -EINTR);
 	}
 
-	table = dma_buf_map_attachment(psAttachment, DMA_BIDIRECTIONAL);
+	table = dma_buf_map_attachment_unlocked(psAttachment, DMA_BIDIRECTIONAL);
 	if (IS_ERR_OR_NULL(table))
 	{
 		eError = PVRSRV_ERROR_INVALID_PARAMS;
@@ -740,7 +761,7 @@ PhysmemCreateNewDmaBufBackedPMR(PVRSRV_DEVICE_NODE *psDevNode,
 	return PVRSRV_OK;
 
 errUnmap:
-	dma_buf_unmap_attachment(psAttachment, table, DMA_BIDIRECTIONAL);
+	dma_buf_unmap_attachment_unlocked(psAttachment, table, DMA_BIDIRECTIONAL);
 errFreePhysAddr:
 	OSFreeMem(psPrivData->pasDevPhysAddr);
 errFreePrivData:

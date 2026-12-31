@@ -116,8 +116,9 @@ void UMAPhysHeapDevPAddrToCpuPAddr(IMG_HANDLE hPrivData,
 PVRSRV_ERROR SysDevInit(void *pvOSDevice, PVRSRV_DEVICE_CONFIG **ppsDevConfig)
 {
 	IMG_UINT32 ui32NextPhysHeapID = 0;
+	PVRSRV_ERROR error;
 
-	dma_set_mask(pvOSDevice, DMA_BIT_MASK(36));	// avoid kernel panic beacuseof high address
+
 
 	if (gsDevices[0].pvOSDevice)
 	{
@@ -125,7 +126,8 @@ PVRSRV_ERROR SysDevInit(void *pvOSDevice, PVRSRV_DEVICE_CONFIG **ppsDevConfig)
 	}
 
 	/* SPRD Init */
-	RgxSprdInit(&gsDevices[0], &gsRGXTimingInfo, pvOSDevice);
+	error = RgxSprdInit(&gsDevices[0], &gsRGXTimingInfo, pvOSDevice);
+	if (error != PVRSRV_OK) return error;
 
 	/*
 	 * Setup information about physical memory heap(s) we have
