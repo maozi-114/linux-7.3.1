@@ -146,6 +146,7 @@ static int cma_heap_dma_buf_begin_cpu_access(struct dma_buf *dmabuf,
 	if (buffer->cached)
 		arch_sync_dma_for_cpu(page_to_phys(buffer->cma_pages),
 				      buffer->len, direction);
+	arch_sync_dma_flush();
 	if (buffer->vmap_cnt)
 		invalidate_kernel_vmap_range(buffer->vaddr, buffer->len);
 
@@ -172,6 +173,7 @@ static int cma_heap_dma_buf_end_cpu_access(struct dma_buf *dmabuf,
 	if (buffer->cached)
 		arch_sync_dma_for_device(page_to_phys(buffer->cma_pages),
 					 buffer->len, direction);
+	arch_sync_dma_flush();
 
 	list_for_each_entry(a, &buffer->attachments, list) {
 		if (!a->mapped)
@@ -364,6 +366,7 @@ static struct dma_buf *ion_allocate(unsigned long len, u32 flags)
 	buffer->pagecount = pagecount;
 	/* Clear through the linear cached alias before any WC user mapping. */
 	arch_sync_dma_for_device(page_to_phys(cma_pages), size, DMA_BIDIRECTIONAL);
+	arch_sync_dma_flush();
 
 	/* create the dmabuf */
 	exp_info.exp_name = "sprd-ion-cma";
