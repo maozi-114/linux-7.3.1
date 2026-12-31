@@ -34,6 +34,10 @@ const hwc_drm_bo *DrmHwcBuffer::operator->() const {
   return &bo_;
 }
 
+buffer_handle_t DrmHwcBuffer::GetBufferHandle() const {
+  return importer_ ? importer_->GetBufferHandle(&bo_) : nullptr;
+}
+
 void DrmHwcBuffer::Clear() {
   if (importer_ != NULL) {
     importer_->ReleaseBuffer(&bo_);
@@ -111,6 +115,12 @@ int DrmHwcLayer::ImportBuffer(Importer *importer) {
     return ret;
 
   const hwc_drm_bo *bo = buffer.operator->();
+
+  if (buffer.GetBufferHandle() != nullptr) {
+    handle.Clear();
+    gralloc_buffer_usage = bo->usage;
+    return 0;
+  }
 
   unsigned int layer_count;
   for (layer_count = 0; layer_count < HWC_DRM_BO_MAX_PLANES; ++layer_count)

@@ -22,12 +22,22 @@ jobs:
             curl --fail --retry 3 -L https://dl.google.com/android/repository/android-ndk-r23c-linux.zip -o /tmp/ndk.zip
             unzip -q /tmp/ndk.zip -d /tmp
           fi
-      - name: Build and link against captured VNDK28 ABI
+      - uses: actions/checkout@v4
+        with:
+          repository: waydroid/android_prebuilts_vndk_v30
+          ref: 168a8caece8579177b7c4d19fc05f77113d4805f
+          path: vndk30-sdk
+          sparse-checkout: |
+            arm64/include
+            arm64/arch-arm64-armv8-a/shared/vndk-sp
+      - name: Build HWC and isolated Mapper4 metadata bridge
         env:
           ANDROID_NDK_HOME: /tmp/android-ndk-r23c
+          VNDK30_SDK: ${{ github.workspace }}/vndk30-sdk
         run: |
           cd userspace/drm-hwc-port
           python3 abi160/build_finalize.py
+          python3 build_mapper4.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -43,3 +53,5 @@ jobs:
             userspace/drm-hwc-port/out/elf.txt
             userspace/drm-hwc-port/out/full-manifest.json
             userspace/drm-hwc-port/out/preload_check
+            userspace/drm-hwc-port/out/libhwc_mapper4_bridge.so
+            userspace/drm-hwc-port/out/mapper4-manifest.json

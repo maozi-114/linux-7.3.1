@@ -72,6 +72,7 @@ class DrmHwcBuffer {
   void Clear();
 
   int ImportBuffer(buffer_handle_t handle, Importer *importer);
+  buffer_handle_t GetBufferHandle() const;
 
  private:
   hwc_drm_bo bo_;
@@ -149,7 +150,9 @@ struct DrmHwcLayer {
   void SetDisplayFrame(hwc_rect_t const &frame);
 
   buffer_handle_t get_usable_handle() const {
-    return handle.get() != NULL ? handle.get() : sf_handle;
+    auto imported = buffer.GetBufferHandle();
+    return imported != nullptr ? imported :
+           (handle.get() != NULL ? handle.get() : sf_handle);
   }
 
   bool protected_usage() const {

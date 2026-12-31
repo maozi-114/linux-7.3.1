@@ -12,6 +12,7 @@
 #include <mutex>
 #include <sys/stat.h>
 #include <tuple>
+#include "mapper4_importer.h"
 namespace android {
 class ImgImporter final : public Importer {
  struct Entry { img_drm_buffer buffer{}; img_drm_layout layout{}; size_t refs=0; };
@@ -74,7 +75,11 @@ class ImgImporter final : public Importer {
   return -EINVAL;
  }
 };
-Importer *Importer::CreateInstance(DrmDevice *drm) {return new ImgImporter(drm);}
+Importer *Importer::CreateInstance(DrmDevice *drm) {
+ const char *backend=getenv("IMG_BUFFER_INFO");
+ if(backend&&!strcmp(backend,"mapper4"))return new Mapper4Importer(drm);
+ return new ImgImporter(drm);
+}
 std::unique_ptr<Planner> Planner::CreateInstance(DrmDevice *) {
  std::unique_ptr<Planner> p(new Planner);p->AddStage<PlanStageGreedy>();return p;
 }

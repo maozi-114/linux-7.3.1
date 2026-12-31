@@ -54,6 +54,12 @@ class Importer {
 
   // Checks if importer can import the buffer.
   virtual bool CanImportBuffer(buffer_handle_t handle) = 0;
+
+  // A metadata importer keeps its Mapper import alive until ReleaseBuffer.
+  // Legacy backends return null and retain the existing copy/import path.
+  virtual buffer_handle_t GetBufferHandle(const hwc_drm_bo_t *) const {
+    return nullptr;
+  }
 };
 
 class Planner {
