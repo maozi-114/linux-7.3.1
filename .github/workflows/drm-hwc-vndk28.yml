@@ -27,11 +27,13 @@ jobs:
           ANDROID_NDK_HOME: /tmp/android-ndk-r23c
         run: |
           cd userspace/drm-hwc-port
-          python3 prepare.py
-          python3 fix_present.py
-          python3 abi160/build_decoder.py
+          python3 abi160/build_prime_probe.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: drm-hwc-vndk28
-          path: userspace/drm-hwc-port/out
+          path: |
+            userspace/drm-hwc-port/out/allocator_probe-final
+            userspace/drm-hwc-port/out/allocator_probe160.o
+            userspace/drm-hwc-port/out/img_import160.o
+            userspace/drm-hwc-port/out/prime-probe-manifest.json

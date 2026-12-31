@@ -5,6 +5,13 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <stdio.h>
+#include <sys/ioctl.h>
+#include <linux/dma-buf.h>
+static int img160_sync_read(int fd,uint64_t phase) {
+ struct dma_buf_sync sync={0};sync.flags=phase|DMA_BUF_SYNC_READ;
+ int r;do {r=ioctl(fd,DMA_BUF_IOCTL_SYNC,&sync);} while(r<0&&(errno==EINTR||errno==EAGAIN));
+ return r<0?-errno:0;
+}
 /* fstat size is corroboration, SEEK_END is dma-buf's export-size ABI.
  * fdinfo exporter is required: regular files, sync_file and ashmem cannot pass.
  */
@@ -36,8 +43,13 @@ static int img160_validate_fds(int pixel,int metadata,uint64_t required,
  /* Metadata only, read-only; never map pixels or log contents/addresses. */
  void *m=mmap(NULL,528,PROT_READ,MAP_SHARED,metadata,0);
  if(m==MAP_FAILED)return -errno;
- uint32_t tag;memcpy(&tag,m,4);int unmap=munmap(m,528);
- if(unmap)return -errno;
+ r=img160_sync_read(metadata,DMA_BUF_SYNC_START);
+ if(r){munmap(m,528);return r;}
+ uint32_t tag;memcpy(&tag,m,4);
+ int end=img160_sync_read(metadata,DMA_BUF_SYNC_END);
+ int unmap=munmap(m,528),unmap_err=errno;
+ if(end)return end;
+ if(unmap)return -unmap_err;
  /* 0x14ba0..0x14ba8 writes this standard metadata tag. */
  if(tag!=0x6d657461U)return -EINVAL;
  return 0;

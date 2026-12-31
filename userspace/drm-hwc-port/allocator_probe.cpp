@@ -37,6 +37,8 @@ int main(int argc,char **argv) {
  }
  bool prime=argc==2&&!strcmp(argv[1],"--prime-7.3");
  if(prime&&!kms_kernel_73(u.release)){puts("REFUSE PRIME on non-7.3 kernel");return 30;}
+ if(!kms_kernel_73(u.release)){puts("REFUSE allocator on non-7.3 kernel");return 30;}
+ if(argc!=1&&!prime){puts("USAGE: allocator_probe [--prime-7.3]");return 2;}
  int drm=-1;
  if(prime){drm=kms_display_select(nullptr);if(drm<0){perror("display DRM selection");return 31;}puts("PRIME only; never requests DRM master or performs modeset");}
  int fail=0;
@@ -49,7 +51,15 @@ int main(int argc,char **argv) {
   if(r){fail++;continue;}
   auto h=b->handle;img_drm_layout v{};
   size_t bytes=h?(sizeof(native_handle_t)+4*(h->numFds+h->numInts)):0;
-  r=img_drm_decode(h,bytes,2,&v);
+  // Select only by the complete transported header; never reinterpret 160 as 148.
+  int mode=0;const char *abi="unsupported";
+  if(h&&h->version==12){
+   if(bytes==160&&h->numFds==2&&h->numInts==35){mode=3;abi="ums312-113-160-static";}
+   else if(bytes==148&&h->numFds==1&&h->numInts==33){mode=2;abi="ums312-148";}
+   else if(bytes==184&&h->numFds==3&&h->numInts==40){mode=1;abi="hidl-184";}
+  }
+  printf("ABI_SELECT mode=%d name=%s\n",mode,abi);
+  r=img_drm_decode(h,bytes,mode,&v);
   printf("HANDLE version=%d fds=%d ints=%d bytes=%zu decode=%d\n",h?h->version:0,h?h->numFds:0,h?h->numInts:0,bytes,r);
   if(!r) {
    printf("LAYOUT w=%u h=%u fmt=%u fourcc=%08x pitch=%u pixel_stride=%u offset=%u usage=%llx fd=%d\n",v.width,v.height,v.hal_format,v.format,v.pitch,v.pixel_stride,v.offset,(unsigned long long)v.usage,v.dma_buf_fd);
