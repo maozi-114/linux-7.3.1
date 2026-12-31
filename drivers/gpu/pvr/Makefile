@@ -1,4 +1,4 @@
-TOP := $(srctree)/$(src)
+TOP := $(src)
 OUT := $(TOP)
 include $(TOP)/config_kernel.mk
 bridge_base := $(TOP)/generated/rogue
