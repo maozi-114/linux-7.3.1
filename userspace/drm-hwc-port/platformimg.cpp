@@ -22,6 +22,8 @@ class ImgImporter final : public Importer {
  std::map<Key,Entry> buffers_;
  int Decode(buffer_handle_t h,img_drm_layout *v) {
   if(!h || h->version!=sizeof(native_handle_t))return -EINVAL;
+  if(enabled_==3 && h->numFds==2 && h->numInts==35)
+   return img_drm_decode(h,160,3,v);
   if(enabled_==2 && h->numFds==1 && h->numInts==33)
    return img_drm_decode(h,148,2,v);
   if(enabled_==1 && h->numFds==3 && h->numInts==40)

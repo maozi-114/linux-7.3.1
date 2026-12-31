@@ -14,6 +14,7 @@ static int word(const unsigned char *p, size_t off) {
 static uint64_t quad(const unsigned char *p, size_t off) {
  uint64_t v; memcpy(&v,p+off,8); return v;
 }
+#include "img_import160.h"
 int img_drm_decode(const void *handle, size_t bytes, int allow_hidl,
                    struct img_drm_layout *out) {
  const unsigned char *p=handle;
@@ -22,6 +23,7 @@ int img_drm_decode(const void *handle, size_t bytes, int allow_hidl,
  if (!p || !out || bytes<12) return -EINVAL;
  /* Both legacy and HIDL have 40 ints: count alone cannot select ABI. */
  if (!allow_hidl) return -ENOTSUP;
+ if (allow_hidl==3) return img160_decode(p,bytes,out);
  if (allow_hidl==2) {
   /* ums312 live allocator: v12, 1 transported fd, 33 ints; unused fd
    * slots are ints at 16/20. Usage is 32 bits; stride is PIXELS.
