@@ -22,9 +22,8 @@ static int img160_fd_size(int fd,uint64_t *size,struct stat *st) {
  FILE *f=fopen(path,"r");if(!f)return -errno;
  while(fgets(line,sizeof line,f))if(!strncmp(line,"exp_name:",9))exporter=1;
  fclose(f);if(!exporter)return -ENOTSUP;
- off_t old=lseek(fd,0,SEEK_CUR);if(old<0)return -errno;
+ /* dma_buf_llseek accepts only zero-offset END/SET and does not track pos. */
  off_t end=lseek(fd,0,SEEK_END);int err=errno;
- if(lseek(fd,old,SEEK_SET)!=old)return -EIO;
  if(end<=0)return end<0?-err:-EINVAL;
  if(st->st_size>0&&(uint64_t)st->st_size!=(uint64_t)end)return -EINVAL;
  *size=(uint64_t)end;return 0;

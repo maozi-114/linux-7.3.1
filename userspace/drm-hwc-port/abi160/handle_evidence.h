@@ -33,9 +33,8 @@ static void img_fd_evidence(int slot,int fd) {
   if(safe){printf("FD_INFO slot=%d %s=%s\n",slot,key,val);if(name)exporter=true;}
  }fclose(f);}else printf("FD_INFO slot=%d unavailable_errno=%d\n",slot,errno);
  // dma-buf's standard SEEK_END reports export size. Never touch an unknown fd's offset.
- if(exporter){off_t before=lseek(fd,0,SEEK_CUR);off_t size=lseek(fd,0,SEEK_END);int se=errno;
-  int restored=before>=0?(lseek(fd,before,SEEK_SET)==before):0;
-  printf("FD_EXPORT_SIZE slot=%d bytes=%lld errno=%d position_restored=%d\n",slot,(long long)size,size<0?se:0,restored);
+ if(exporter){off_t size=lseek(fd,0,SEEK_END);int se=errno;
+  printf("FD_EXPORT_SIZE slot=%d bytes=%lld errno=%d dma_buf_no_position=1\n",slot,(long long)size,size<0?se:0);
  }
  printf("FD_ROLE slot=%d unresolved_not_import_authorization\n",slot);
 }

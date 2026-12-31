@@ -27,7 +27,7 @@ jobs:
           ANDROID_NDK_HOME: /tmp/android-ndk-r23c
         run: |
           cd userspace/drm-hwc-port
-          python3 abi160/build_prime_probe.py
+          python3 abi160/build_full.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -37,3 +37,8 @@ jobs:
             userspace/drm-hwc-port/out/allocator_probe160.o
             userspace/drm-hwc-port/out/img_import160.o
             userspace/drm-hwc-port/out/prime-probe-manifest.json
+            userspace/drm-hwc-port/out/hwcomposer.drm_img.so
+            userspace/drm-hwc-port/out/libdrm_hwc_select.so
+            userspace/drm-hwc-port/out/drm_diag
+            userspace/drm-hwc-port/out/elf.txt
+            userspace/drm-hwc-port/out/full-manifest.json

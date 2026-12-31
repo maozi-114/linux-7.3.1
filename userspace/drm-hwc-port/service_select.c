@@ -8,8 +8,11 @@
 int hw_get_module(const char *id,const struct hw_module_t **out){
  typedef int(*get_t)(const char*,const struct hw_module_t**);
  static void *candidate;
- struct utsname u;uname(&u);
- if(id && !strcmp(id,"hwcomposer") && !strncmp(u.release,"7.3",3) && getenv("DRM_HWC_TEST_PROCESS")){
+ struct utsname u;memset(&u,0,sizeof u);int ur=uname(&u);
+ const char *enable=getenv("DRM_HWC_TEST_PROCESS");
+ int kernel73=!ur&&!strncmp(u.release,"7.3",3)&&(!u.release[3]||u.release[3]=='.'||u.release[3]=='-');
+ if(id && !strcmp(id,"hwcomposer") && kernel73 && enable&&!strcmp(enable,"1")){
+  if(!out)return -EINVAL;
   if(!candidate)candidate=dlopen("/vendor/lib64/hw/hwcomposer.drm_img.so",RTLD_NOW|RTLD_LOCAL);
   if(!candidate)return -ELIBACC;
   const hw_module_t *m=dlsym(candidate,"HMI");
