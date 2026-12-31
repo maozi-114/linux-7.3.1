@@ -106,7 +106,19 @@ class Mapper4Importer final : public Importer {
     int rc=has_modifier?drmModeAddFB2WithModifiers(drm_->fd(),b.width,b.height,b.fourcc,
        e.gems.data(),pitches.data(),offsets.data(),modifiers.data(),&e.fb,DRM_MODE_FB_MODIFIERS):
        drmModeAddFB2(drm_->fd(),b.width,b.height,b.fourcc,e.gems.data(),pitches.data(),offsets.data(),&e.fb,0);
-    if(rc){r=-errno;ALOGE("stage=AddFB2 fourcc=%08x modifier=%llu errno=%d",b.fourcc,(unsigned long long)modifiers[0],-r);}
+    if(rc) {
+     r=-errno;
+     ALOGE("stage=AddFB2 width=%u height=%u fourcc=%08x planes=%u allocation=%llu modifier=%llu errno=%d",
+           b.width,b.height,b.fourcc,b.plane_count,(unsigned long long)b.allocation_size,
+           (unsigned long long)modifiers[0],-r);
+     for(uint32_t i=0;i<b.plane_count;++i) {
+      struct stat pixel{};
+      int stat_rc=fstat(b.planes[i].fd,&pixel);
+      ALOGE("stage=AddFB2-plane plane=%u fd=%d gem=%u pitch=%u offset=%u size=%llu fd_size=%lld stat_status=%d",
+            i,b.planes[i].fd,e.gems[i],pitches[i],offsets[i],(unsigned long long)b.planes[i].size,
+            stat_rc?-1LL:(long long)pixel.st_size,stat_rc?-errno:0);
+     }
+    }
    }
    if(r){int cleanup=Cleanup(e);if(!cleanup)entries_.erase(it);return r;}
    ALOGI("stage=imported width=%u height=%u fourcc=%08x planes=%u usage=%llx",b.width,b.height,b.fourcc,b.plane_count,(unsigned long long)b.usage);
