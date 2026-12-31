@@ -1,4 +1,13 @@
 # SPDX-License-Identifier: GPL-2.0
+config USB_SHARKL5_PHY
+	tristate "Spreadtrum SharkL5 USB2 PHY"
+	depends on ARCH_SPRD && OF && !PM
+	select USB_PHY
+	select MFD_SYSCON
+	select REGULATOR
+	help
+	  Legacy USB2 PHY for SharkL5 peripheral operation.
+
 #
 # Physical Layer USB driver configuration
 #

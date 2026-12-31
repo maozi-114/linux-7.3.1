@@ -9,9 +9,13 @@
 	compatible = "sprd,uws6152";
 	sprd,sc-id = <0x1808 0x01 0x20000>;
 	aliases { serial1 = "/soc/ap-apb/serial@70100000"; };
+	pmu {
+		compatible = "arm,armv8-pmuv3";
+		interrupts = <0 0x70 4>, <0 0x71 4>, <0 0x72 4>, <0 0x73 4>;
+	};
 	chosen {
 		stdout-path = "/soc/ap-apb/serial@70100000";
-		bootargs = "earlycon=sprd_serial,0x70100000,115200n8 console=ttyS1,115200n8 keep_bootcon clk_ignore_unused rdinit=/init";
+		bootargs = "earlycon=sprd_serial,0x70100000,115200n8 console=ttyS1,115200n8 clk_ignore_unused rdinit=/init";
 	};
 	ph_d0: soc {
 		compatible = "simple-bus";
@@ -225,3 +229,5 @@
 /include/ "uws6152-keys.dtsi"
 
 /include/ "uws6152-gpu.dtsi"
+
+/include/ "uws6152-usb.dtsi"

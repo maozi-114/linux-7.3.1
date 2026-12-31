@@ -1,0 +1,49 @@
+/* SPDX-License-Identifier: (GPL-2.0-only OR BSD-2-Clause) */
+/* Include after uws6152-pmic-restart.dtsi and uws6152-keys.dtsi. */
+&{/soc} {
+	usb_anag2: syscon@323b0000 {
+		compatible = "syscon";
+		reg = <0 0x323b0000 0 0x10000>;
+	};
+};
+
+&{/soc/aon/spi@32100000/pmic@0} {
+	regulators {
+		vddusb33: ldo-vddusb33 {
+			regulator-name = "vddusb33";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <3750000>;
+			regulator-ramp-delay = <25000>;
+		};
+	};
+};
+
+&{/} {
+	usb_extcon: extcon-usb {
+		compatible = "linux,extcon-usb-gpio";
+		vbus-gpios = <&pmic_key_eic 0 0>;
+	};
+};
+
+&pmic_aon {
+	usb_hsphy: usb-phy {
+		compatible = "sprd,sharkl5-phy";
+		sprd,syscon-enable = <&pmic_aon_syscon>;
+		sprd,syscon-anag2 = <&usb_anag2>;
+		sprd,vdd-voltage = <3300000>;
+		vdd-supply = <&vddusb33>;
+		extcon = <&usb_extcon>;
+		#phy-cells = <0>;
+	};
+
+	usb@5fff0000 {
+		compatible = "sprd,sharkl5-musb";
+		reg = <0 0x5fff0000 0 0x2000>;
+		interrupts = <0 69 4>;
+		interrupt-names = "mc";
+		clocks = <&pmic_aon_gate 23>;
+		clock-names = "core_clk";
+		usb-phy = <&usb_hsphy>;
+		dr_mode = "peripheral";
+	};
+};

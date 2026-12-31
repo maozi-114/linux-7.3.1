@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
+obj-$(CONFIG_USB_MUSB_SHARKL5)		+= sharkl5.o
 #
 # for USB OTG silicon based on Mentor Graphics INVENTRA designs
 #

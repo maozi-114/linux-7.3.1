@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0
+obj-$(CONFIG_USB_SHARKL5_PHY)		+= phy-sprd-sharkl5.o
 #
 # Makefile for physical layer USB drivers
 #
