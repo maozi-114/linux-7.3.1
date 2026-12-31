@@ -263,6 +263,7 @@ static long pvr_compat_ioctl(struct file *file, unsigned int cmd,
 #endif /* defined(CONFIG_COMPAT) */
 
 static const struct file_operations pvr_drm_fops = {
+	.fop_flags		= FOP_UNSIGNED_OFFSET,
 	.owner			= THIS_MODULE,
 	.open			= drm_open,
 	.release		= drm_release,

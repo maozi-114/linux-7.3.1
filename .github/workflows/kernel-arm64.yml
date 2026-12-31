@@ -1,4 +1,4 @@
-name: GPU fixed recovery final Image
+name: GPU DRM open fix object then final Image
 on:
   workflow_dispatch:
 permissions:
@@ -28,14 +28,14 @@ jobs:
         with:
           path: ${{ env.CCACHE_DIR }}
           key: arm64-v2-recovery-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: arm64-v2-recovery-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-
+          restore-keys: arm64-v2-recovery-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-52892700975-1
       - uses: actions/cache/restore@v4
         id: objects
         with:
           path: out
           key: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-
-      - name: Single final Image with restored GPU objects
+          restore-keys: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-52892700975-1
+      - name: Verify pvr_drm.o then single final Image
         run: bash ci/gpu-final-image.sh
       - uses: actions/cache/save@v4
         if: ${{ !cancelled() && steps.ccache.outcome == 'success' }}
