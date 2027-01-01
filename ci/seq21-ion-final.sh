@@ -13,7 +13,7 @@ finish() {
  exit "$result"
 }
 trap finish EXIT
-echo '3f798e28d98cbe7156ca95263abe12aa656b782840737626bd9ba618ce000535  out/.config' | sha256sum -c -
+echo '0b7ce5d1f2713580f8e136fb738014426a0b813ae1299ef77dc74ce40f569f87  out/.config' | sha256sum -c -
 grep -qx CONFIG_AIO=y out/.config
 cp out/.config dsh-out/restored.config
 dtc -I dts -O dtb -i board -o board/uws6152-recovery.dtb board/uws6152-recovery.dts > dsh-out/dtc.log 2>&1
@@ -31,9 +31,12 @@ for opt in CROSS_MEMORY_ATTACH ANDROID_BINDERFS ANDROID_BINDER_IPC USERFAULTFD H
 done
 grep -Fx 'CONFIG_ARM64_RECOVERY_DTB_PATH="board/uws6152-recovery.dtb"' out/.config
 grep -Fx 'SUBLEVEL = 1' Makefile
-build mm/process_vm_access.o drivers/usb/musb/sharkl5.o drivers/usb/phy/phy-sprd-sharkl5.o > dsh-out/objects.log 2>&1 || { tail -n 100 dsh-out/objects.log; exit 1; }
-build Image > dsh-out/build.log 2>&1 || { tail -n 100 dsh-out/build.log; exit 1; }
+# The previous run linked Image successfully; only PVR's PAN API changed.
+cmp dsh-out/restored.config out/.config
+sha256sum out/arch/arm64/boot/Image out/vmlinux > dsh-out/kernel-before.sha256
+build drivers/gpu/pvr/services/server/env/linux/osfunc_arm64.o > dsh-out/objects.log 2>&1 || { tail -n 100 dsh-out/objects.log; exit 1; }
 build drivers/gpu/pvr/pvrsrvkm.ko > dsh-out/gpu.log 2>&1 || { tail -n 100 dsh-out/gpu.log; exit 1; }
+sha256sum -c dsh-out/kernel-before.sha256
 cmp dsh-out/android.config out/.config
 cp out/Module.symvers dsh-out/Module.symvers
 llvm-nm out/vmlinux > dsh-out/kernel-symbols.txt

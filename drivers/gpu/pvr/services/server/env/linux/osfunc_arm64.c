@@ -43,6 +43,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include <linux/version.h>
 #include <linux/cpumask.h>
 #include <linux/dma-mapping.h>
+#include <linux/preempt.h>
 #include <asm/cacheflush.h>
 #include <linux/uaccess.h>
 
@@ -63,14 +64,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 static inline void begin_user_mode_access(void)
 {
 #if defined(CONFIG_ARM64) && defined(CONFIG_ARM64_SW_TTBR0_PAN)
-	uaccess_enable();
+	/* TTBR0 access must stay on this CPU until it is disabled. */
+	preempt_disable();
+	uaccess_enable_privileged();
 #endif
 }
 
 static inline void end_user_mode_access(void)
 {
 #if defined(CONFIG_ARM64) && defined(CONFIG_ARM64_SW_TTBR0_PAN)
-	uaccess_disable();
+	uaccess_disable_privileged();
+	preempt_enable();
 #endif
 }
 

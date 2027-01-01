@@ -28,6 +28,11 @@ CFI and shadow call stack are left at the existing watch settings; they need
 a separate audit of the out-of-tree GPU before activation. This is not a
 claim that Android VTS or full platform certification has passed.
 
+PVR's ARM64 cache-maintenance loop uses the current privileged uaccess API
+when software PAN is enabled. Preemption stays disabled across that loop,
+so the TTBR0 state cannot be invalidated by a context switch midway through
+the operation.
+
 The CI restores the existing configuration/output/ccache, merges this
 fragment, runs olddefconfig, checks the watch-specific options, then builds
 the Image and PVR module together. Module version CRCs and vermagic must
