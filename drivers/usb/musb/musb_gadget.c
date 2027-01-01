@@ -86,7 +86,9 @@ static inline void unmap_dma_buffer(struct musb_request *request,
 {
 	struct musb_ep *musb_ep = request->ep;
 
-	if (!is_buffer_mapped(request) || !musb_ep->dma)
+	/* nuke() releases the channel before giving back mapped requests. */
+	if (!is_buffer_mapped(request) || (!musb_ep->dma &&
+	    !(musb->ops->quirks & MUSB_DMA_SHARKL5_RX)))
 		return;
 
 	if (request->request.dma == DMA_ADDR_INVALID) {
@@ -552,6 +554,16 @@ static void rxstate(struct musb *musb, struct musb_request *req)
 		musb_dbg(musb, "%s stalling, RXCSR %04x",
 		    musb_ep->end_point.name, csr);
 		return;
+	}
+
+	if ((musb->ops->quirks & MUSB_DMA_SHARKL5_RX) && is_buffer_mapped(req)) {
+		struct dma_controller *c = musb->dma_controller;
+
+		if (c->channel_program(musb_ep->dma, musb_ep->packet_sz, 0,
+				       request->dma + request->actual,
+				       request->length - request->actual))
+			return;
+		unmap_dma_buffer(req, musb);
 	}
 
 	if (is_cppi_enabled(musb) && is_buffer_mapped(req)) {
@@ -1308,8 +1320,12 @@ static int musb_gadget_dequeue(struct usb_ep *ep, struct usb_request *request)
 			status = c->channel_abort(musb_ep->dma);
 		else
 			status = -EBUSY;
-		if (status == 0)
+		if (status == 0) {
 			musb_g_giveback(musb_ep, request, -ECONNRESET);
+			if ((musb->ops->quirks & MUSB_DMA_SHARKL5_RX) &&
+			    musb_ep->desc && next_request(musb_ep))
+				musb_ep_restart(musb, next_request(musb_ep));
+		}
 	} else {
 		/* NOTE: by sticking to easily tested hardware/driver states,
 		 * we leave counting of in-flight packets imprecise.

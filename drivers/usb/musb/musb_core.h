@@ -145,6 +145,7 @@ struct musb_platform_ops {
 
 #define MUSB_REINIT_FIFO		BIT(10)
 #define MUSB_RX_RESTART_DRAIN		BIT(11)
+#define MUSB_DMA_SHARKL5_RX		BIT(12)
 #define MUSB_G_NO_SKB_RESERVE	BIT(9)
 #define MUSB_DA8XX		BIT(8)
 #define MUSB_PRESERVE_SESSION	BIT(7)

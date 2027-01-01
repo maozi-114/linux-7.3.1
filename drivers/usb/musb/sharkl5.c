@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* SharkL5 peripheral PIO glue, based on vendor musb_sprd.c. */
+/* SharkL5 peripheral glue, based on vendor musb_sprd.c and sprd_musbhsdma.c. */
+#include <linux/dma-mapping.h>
+#include <linux/iopoll.h>
 #include <linux/clk.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -22,12 +24,184 @@ static const struct musb_hdrc_config sharkl5_config = {
  .fifo_cfg = sharkl5_fifo, .fifo_cfg_size = ARRAY_SIZE(sharkl5_fifo),
  .dyn_fifo = true, .num_eps = 16, .ram_bits = 13,
 };
+/* UWS6152 V3, single linked list. RX channels 16..30 map to EP1..15. */
+#define SPRD_DMA_PENDING 0x100c
+#define SPRD_DMA_WAIT 0x1004
+#define SPRD_CH(n) (0x1c00 + ((n) - 1) * 0x20)
+#define CH_PAUSE 0x00
+#define CH_CFG 0x04
+#define CH_INTR 0x08
+#define CH_LEN 0x10
+#define CH_LIST 0x14
+#define CH_HIGH 0x18
+#define CH_ACK GENMASK(28, 24)
+#define CH_RX_ENABLE (BIT(2) | BIT(4) | BIT(5))
+#define RX_BITS (MUSB_RXCSR_DMAENAB | MUSB_RXCSR_DMAMODE | MUSB_RXCSR_AUTOCLEAR)
+
+struct shark_node {
+ __le32 addr;
+ __le16 fragment, length;
+ __le32 flags, reserved;
+};
+struct shark_rx {
+ struct dma_channel ch;
+ struct musb_hw_ep *ep;
+ void __iomem *regs;
+ struct shark_node *node;
+ dma_addr_t list;
+ u32 length;
+};
+struct shark_dma {
+ struct dma_controller ctl;
+ struct shark_rx rx[15];
+};
+
+static struct dma_channel *shark_alloc(struct dma_controller *ctl,
+                                      struct musb_hw_ep *ep, u8 tx)
+{
+ struct shark_dma *d = container_of(ctl, struct shark_dma, ctl);
+ struct shark_rx *rx;
+
+ if (tx || !ep->epnum)
+  return NULL;
+ rx = &d->rx[ep->epnum - 1];
+ rx->ep = ep;
+ rx->regs = ctl->musb->mregs + SPRD_CH(ep->epnum + 15);
+ rx->ch.private_data = rx;
+ rx->ch.max_len = 0xfffc;
+ rx->ch.status = MUSB_DMA_STATUS_FREE;
+ musb_writel(ctl->musb->mregs, SPRD_DMA_WAIT, 8);
+ return &rx->ch;
+}
+
+static int shark_program(struct dma_channel *ch, u16 packet, u8 mode,
+                         dma_addr_t addr, u32 len)
+{
+ struct shark_rx *rx = ch->private_data;
+ struct shark_node *n = rx->node;
+ u16 csr;
+
+ if (!len || len > ch->max_len || ((addr ^ (addr + len - 1)) >> 28))
+  return 0; /* Generic PIO fallback for transfers spanning V3 nodes. */
+ n->addr = cpu_to_le32(lower_32_bits(addr));
+ n->fragment = cpu_to_le16(32);
+ n->length = cpu_to_le16(len);
+ n->flags = cpu_to_le32(BIT(0) | BIT(2) | (upper_32_bits(addr) << 8));
+ n->reserved = 0;
+ rx->length = len;
+ ch->actual_len = 0;
+ ch->status = MUSB_DMA_STATUS_BUSY;
+ wmb();
+ csr = musb_readw(rx->ep->regs, MUSB_RXCSR);
+ musb_writew(rx->ep->regs, MUSB_RXCSR, csr | RX_BITS | MUSB_RXCSR_P_WZC_BITS);
+ musb_writel(rx->regs, CH_INTR, CH_ACK | CH_RX_ENABLE);
+ musb_writel(rx->regs, CH_LIST, lower_32_bits(rx->list));
+ musb_writel(rx->regs, CH_HIGH, upper_32_bits(rx->list) << 4);
+ musb_writel(rx->regs, CH_CFG, musb_readl(rx->regs, CH_CFG) | BIT(0));
+ return 1;
+}
+
+static void shark_rx_off(struct shark_rx *rx)
+{
+ u16 csr = musb_readw(rx->ep->regs, MUSB_RXCSR);
+ musb_writew(rx->ep->regs, MUSB_RXCSR, (csr & ~RX_BITS) | MUSB_RXCSR_P_WZC_BITS);
+}
+
+static int shark_abort(struct dma_channel *ch)
+{
+ struct shark_rx *rx = ch->private_data;
+ u32 val;
+
+ if (ch->status == MUSB_DMA_STATUS_BUSY) {
+  musb_writel(rx->regs, CH_PAUSE, BIT(15));
+  shark_rx_off(rx);
+  if (readl_poll_timeout_atomic(rx->regs + CH_INTR, val, val & BIT(21), 1, 1000))
+   dev_warn_ratelimited(rx->ep->musb->controller, "RX DMA clear timeout ep%u\n", rx->ep->epnum);
+  musb_writel(rx->regs, CH_CFG, 0);
+  musb_writel(rx->regs, CH_PAUSE, 0);
+  musb_writel(rx->regs, CH_INTR, CH_ACK);
+  musb_writel(rx->regs, CH_LIST, 0);
+  readl(rx->regs + CH_CFG);
+ }
+ ch->status = MUSB_DMA_STATUS_FREE;
+ return 0;
+}
+
+static void shark_release(struct dma_channel *ch)
+{
+ shark_abort(ch);
+ ch->status = MUSB_DMA_STATUS_UNKNOWN;
+}
+
+static struct dma_controller *shark_dma_init(struct musb *m, void __iomem *base)
+{
+ struct shark_dma *d;
+ struct shark_node *nodes;
+ dma_addr_t phys;
+ int i;
+
+ d = devm_kzalloc(m->controller, sizeof(*d), GFP_KERNEL);
+ if (!d)
+  return ERR_PTR(-ENOMEM);
+ nodes = dmam_alloc_coherent(m->controller, sizeof(*nodes) * 15, &phys, GFP_KERNEL);
+ if (!nodes)
+  return ERR_PTR(-ENOMEM);
+ for (i = 0; i < 15; i++) {
+  d->rx[i].node = nodes + i;
+  d->rx[i].list = phys + i * sizeof(*nodes);
+ }
+ d->ctl.musb = m;
+ d->ctl.channel_alloc = shark_alloc;
+ d->ctl.channel_program = shark_program;
+ d->ctl.channel_abort = shark_abort;
+ d->ctl.channel_release = shark_release;
+ dev_info(m->controller, "SharkL5 V3 RX DMA ready\n");
+ return &d->ctl;
+}
+
+static void shark_dma_exit(struct dma_controller *ctl)
+{
+ struct shark_dma *d = container_of(ctl, struct shark_dma, ctl);
+ int i;
+ for (i = 0; i < 15; i++)
+  if (d->rx[i].ch.status == MUSB_DMA_STATUS_BUSY)
+   shark_abort(&d->rx[i].ch);
+}
+
+static void shark_complete(struct musb *m, int epnum)
+{
+ struct musb_ep *ep = &m->endpoints[epnum].ep_out;
+ struct musb_request *req;
+ struct shark_rx *rx;
+ void __iomem *regs = m->mregs + SPRD_CH(epnum + 15);
+ u32 intr = musb_readl(regs, CH_INTR);
+ u32 remain;
+
+ musb_writel(regs, CH_INTR, CH_ACK);
+ if (!(intr & BIT(18)) || dma_channel_status(ep->dma) != MUSB_DMA_STATUS_BUSY)
+  return;
+ rx = ep->dma->private_data;
+ remain = musb_readl(regs, CH_LEN) >> 16;
+ shark_rx_off(rx);
+ rx->ch.status = MUSB_DMA_STATUS_FREE;
+ req = next_request(ep);
+ if (!req)
+  return;
+ rx->ch.actual_len = rx->length - min(remain, rx->length);
+ req->request.actual += rx->ch.actual_len;
+ musb_g_giveback(ep, &req->request, remain > rx->length ? -EIO : 0);
+ if (ep->desc && next_request(ep) && dma_channel_status(ep->dma) == MUSB_DMA_STATUS_FREE)
+  musb_ep_restart(m, next_request(ep));
+}
+
 static irqreturn_t sharkl5_irq(int irq, void *data)
 {
  struct musb *musb = data;
  irqreturn_t ret = IRQ_NONE;
  unsigned long flags;
+ u32 pending;
  spin_lock_irqsave(&musb->lock, flags);
+ pending = musb_readl(musb->mregs, SPRD_DMA_PENDING) & GENMASK(29, 15);
  musb->int_usb = musb_readb(musb->mregs, MUSB_INTRUSBE);
  musb->int_usb &= musb_readb(musb->mregs, MUSB_INTRUSB);
  musb->int_tx = musb_readw(musb->mregs, MUSB_INTRTXE);
@@ -36,6 +210,12 @@ static irqreturn_t sharkl5_irq(int irq, void *data)
  musb->int_rx &= musb_readw(musb->mregs, MUSB_INTRRX);
  if (musb->int_usb || musb->int_tx || musb->int_rx)
   ret = musb_interrupt(musb);
+ while (pending) {
+  int bit = __ffs(pending);
+  pending &= ~BIT(bit);
+  shark_complete(musb, bit - 14);
+  ret = IRQ_HANDLED;
+ }
  spin_unlock_irqrestore(&musb->lock, flags);
  return ret;
 }
@@ -63,7 +243,8 @@ static void sharkl5_disable(struct musb *musb)
  musb_writeb(musb->mregs, MUSB_TESTMODE, 0);
 }
 static const struct musb_platform_ops sharkl5_ops = {
- .quirks = MUSB_REINIT_FIFO | MUSB_RX_RESTART_DRAIN,
+ .quirks = MUSB_REINIT_FIFO | MUSB_RX_RESTART_DRAIN | MUSB_DMA_SHARKL5_RX,
+ .dma_init = shark_dma_init, .dma_exit = shark_dma_exit,
  .init = sharkl5_init, .exit = sharkl5_exit,
  .enable = sharkl5_enable, .disable = sharkl5_disable,
 };
@@ -77,6 +258,7 @@ static int sharkl5_probe(struct platform_device *pdev)
  };
  struct platform_device_info info = {
   .name = "musb-hdrc", .id = PLATFORM_DEVID_AUTO,
+  .dma_mask = DMA_BIT_MASK(32),
   .parent = dev, .res = pdev->resource, .num_res = pdev->num_resources,
   .fwnode = of_fwnode_handle(dev->of_node), .of_node_reused = true,
   .data = &pdata, .size_data = sizeof(pdata),

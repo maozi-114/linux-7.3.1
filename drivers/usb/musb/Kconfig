@@ -63,10 +63,10 @@ comment "Platform Glue Layer"
 
 config USB_MUSB_SHARKL5
 	tristate "Spreadtrum SharkL5 peripheral"
-	depends on ARCH_SPRD && USB_MUSB_GADGET && MUSB_PIO_ONLY && !PM
+	depends on ARCH_SPRD && USB_MUSB_GADGET && !PM
 	depends on USB_PHY && EXTCON
 	help
-	  Peripheral-only SharkL5 MUSB glue using PIO.
+	  Peripheral-only SharkL5 MUSB glue with V3 RX DMA and PIO fallback.
 
 config USB_MUSB_SUNXI
 	tristate "Allwinner (sunxi)"
