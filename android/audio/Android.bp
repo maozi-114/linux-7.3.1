@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: Apache-2.0
+cc_binary {
+    name: "android.hardware.audio.service-aidl.uws6152",
+    vendor: true,
+    relative_install_path: "hw",
+    defaults: [
+        "aidlaudioservice_defaults",
+        "latest_android_hardware_audio_core_ndk_shared",
+        "latest_android_hardware_audio_core_sounddose_ndk_shared",
+        "latest_android_hardware_bluetooth_audio_ndk_shared",
+        "latest_android_media_audio_common_types_ndk_shared",
+    ],
+    srcs: ["service.cpp"],
+    static_libs: ["libaudioserviceexampleimpl"],
+    shared_libs: [
+        "android.hardware.bluetooth.audio-impl",
+        "libaudio_aidl_conversion_common_ndk",
+        "libbluetooth_audio_session_aidl",
+        "libmediautils_vendor",
+    ],
+    init_rc: ["audio-uws6152.rc"],
+    vintf_fragments: ["audio-uws6152.xml"],
+    cflags: ["-Wall", "-Wextra", "-Werror", "-Wthread-safety"],
+}

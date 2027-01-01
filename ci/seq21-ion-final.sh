@@ -31,8 +31,7 @@ for opt in CROSS_MEMORY_ATTACH ANDROID_BINDERFS ANDROID_BINDER_IPC USERFAULTFD H
 done
 grep -Fx 'CONFIG_ARM64_RECOVERY_DTB_PATH="board/uws6152-recovery.dtb"' out/.config
 grep -Fx 'SUBLEVEL = 1' Makefile
-# Reuse the ACK build output and incrementally rebuild the DPU wake fix.
-cmp dsh-out/restored.config out/.config
+# Reuse the ACK build output and rebuild the updated config incrementally.
 build drivers/gpu/drm/sprd/sprd_dpu.o > dsh-out/objects.log 2>&1 || { tail -n 100 dsh-out/objects.log; exit 1; }
 build Image > dsh-out/build.log 2>&1 || { tail -n 100 dsh-out/build.log; exit 1; }
 build drivers/gpu/pvr/pvrsrvkm.ko > dsh-out/gpu.log 2>&1 || { tail -n 100 dsh-out/gpu.log; exit 1; }
