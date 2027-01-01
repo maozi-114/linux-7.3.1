@@ -18,11 +18,17 @@ test -s out/vmlinux.o
 test -s out/Module.symvers
 echo 'ad0e2c9904a859759d210cac4d60f9936e03a4d6cae2831699e00db9f15e56ce  out/.config' | sha256sum -c -
 cp out/.config dsh-out/restored.config
+scripts/config --file out/.config --enable AIO
+make O=out ARCH=arm64 LLVM=1 CC='ccache clang' olddefconfig > dsh-out/configure.log 2>&1
+sed '/^CONFIG_AIO=y$/d; /^# CONFIG_AIO is not set$/d' dsh-out/restored.config > dsh-out/config-before-filtered
+sed '/^CONFIG_AIO=y$/d; /^# CONFIG_AIO is not set$/d' out/.config > dsh-out/config-after-filtered
+cmp dsh-out/config-before-filtered dsh-out/config-after-filtered
+grep -qx CONFIG_AIO=y out/.config
 dtc -I dts -O dtb -i board -o board/uws6152-recovery.dtb board/uws6152-recovery.dts > dsh-out/dtc.log 2>&1
-make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 drivers/spi/spi-sprd-adi.o > dsh-out/spi-object.log 2>&1 || { tail -n 80 dsh-out/spi-object.log; exit 1; }
+make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 fs/aio.o > dsh-out/aio-object.log 2>&1 || { tail -n 80 dsh-out/aio-object.log; exit 1; }
 printf '%s\n' "make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 Image" > dsh-out/build-target.txt
 make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 Image > dsh-out/build.log 2>&1 || { tail -n 80 dsh-out/build.log; exit 1; }
-cmp dsh-out/restored.config out/.config
+grep -qx CONFIG_AIO=y out/.config
 llvm-nm out/vmlinux > dsh-out/kernel-symbols.txt
 llvm-nm -u out/vmlinux > dsh-out/vmlinux-undefined.txt
 test ! -s dsh-out/vmlinux-undefined.txt
