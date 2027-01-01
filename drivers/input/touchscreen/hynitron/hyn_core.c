@@ -35,6 +35,18 @@ void hyn_release(struct hyn_ts_data *ts)
  input_sync(ts->input);
 }
 
+static void hyn_recover(struct work_struct *work)
+{
+ struct hyn_ts_data *ts = container_of(to_delayed_work(work),
+                                       struct hyn_ts_data, recover);
+ mutex_lock(&ts->lock);
+ if (ts->frame_lost) {
+  ts->frame_lost = false;
+  hyn_release(ts);
+ }
+ mutex_unlock(&ts->lock);
+}
+
 static irqreturn_t hyn_irq(int irq, void *data)
 {
  struct hyn_ts_data *ts = data;
@@ -43,11 +55,17 @@ static irqreturn_t hyn_irq(int irq, void *data)
  mutex_lock(&ts->lock);
  n = cst92xx_report(ts, p);
  if (n < 0) {
-  /* Release on transport/protocol failure: never leave a stuck contact. */
-  hyn_release(ts);
+  /* A missed sample is not a lift. Bound recovery if the lost frame
+   * was the final release and the controller goes idle. */
+  if (!ts->frame_lost) {
+   ts->frame_lost = true;
+   mod_delayed_work(system_wq, &ts->recover, msecs_to_jiffies(100));
+  }
   dev_err_ratelimited(&ts->client->dev, "touch frame failed: %d\n", n);
   goto out;
  }
+ ts->frame_lost = false;
+ cancel_delayed_work(&ts->recover);
  for (i = 0; i < n; i++) {
   u16 x = p[i].x, y = p[i].y;
   input_mt_slot(ts->input, p[i].id);
@@ -79,6 +97,7 @@ static int hyn_probe(struct i2c_client *client)
  if (!ts) return -ENOMEM;
  ts->client = client;
  mutex_init(&ts->lock);
+ INIT_DELAYED_WORK(&ts->recover, hyn_recover);
  ret = device_property_read_u32(dev, "touchscreen-size-x", &ts->xmax);
  if (ret) return ret;
  ret = device_property_read_u32(dev, "touchscreen-size-y", &ts->ymax);
@@ -119,6 +138,7 @@ static void hyn_remove(struct i2c_client *client)
 {
  struct hyn_ts_data *ts = i2c_get_clientdata(client);
  disable_irq(client->irq);
+ cancel_delayed_work_sync(&ts->recover);
  mutex_lock(&ts->lock);
  hyn_release(ts);
  mutex_unlock(&ts->lock);

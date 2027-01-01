@@ -40,9 +40,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 @Description    System Configuration functions
 */
 
-/* UMS312/Sharkl5 resources are described by the running vendor DT.
- * Keep the boot clock parents/rates; no DVFS, QoS or undocumented writes.
- */
+/* UMS312/SharkL5 hardware operating points from the shipping DT. */
 #include <linux/clk.h>
 #include <linux/dma-mapping.h>
 #include <linux/mfd/syscon.h>
@@ -64,9 +62,11 @@ struct ums312_power_reg {
 };
 static struct {
  struct device *dev;
- struct clk *clocks[6];
+ struct clk *clocks[9];
  struct regulator *supply;
  struct ums312_power_reg top, dust, automatic;
+ struct ums312_power_reg dvfs, qos;
+ u32 index, khz;
  bool powered;
 } gpu;
 
@@ -108,17 +108,30 @@ static int power_on(struct device *dev)
  if (err) goto top_off;
  err = power_update(&gpu.automatic, true);
  if (err) goto dust_off;
- /* Delay and order follow the original Sharkl5 platform implementation. */
+ /* Enable PLL sources before the consumer clocks. */
  udelay(100);
- for (i = 0; i < ARRAY_SIZE(gpu.clocks); i++) {
+ for (i = 6; i < ARRAY_SIZE(gpu.clocks); i++) {
+  err = clk_prepare_enable(gpu.clocks[i]);
+  if (err) goto sources_off;
+ }
+ for (i = 0; i < 6; i++) {
   err = clk_prepare_enable(gpu.clocks[i]);
   if (err) goto clocks_off;
  }
  udelay(200);
+ /* The hardware controller sequences voltage and clocks together. */
+ err = regmap_update_bits(gpu.dvfs.map, gpu.dvfs.offset, gpu.dvfs.mask, gpu.index);
+ if (err) goto clocks_off;
+ /* Select manual QoS, AW/AR thresholds 15 and priorities 6. */
+ err = regmap_update_bits(gpu.qos.map, gpu.qos.offset, gpu.qos.mask, 0x1ff66);
+ if (err) goto clocks_off;
  gpu.powered = true;
  return 0;
 clocks_off:
  while (i--) clk_disable_unprepare(gpu.clocks[i]);
+ i = ARRAY_SIZE(gpu.clocks);
+sources_off:
+ while (i > 6) clk_disable_unprepare(gpu.clocks[--i]);
  rollback = power_update(&gpu.automatic, false);
  if (rollback) dev_err(dev, "GPU rollback auto failed: %d\n", rollback);
 dust_off:
@@ -135,7 +148,10 @@ static int power_off(void)
 {
  int i, err, ret = 0;
  if (!gpu.powered) return 0;
- for (i = ARRAY_SIZE(gpu.clocks) - 1; i >= 0; i--)
+ regmap_update_bits(gpu.dvfs.map, gpu.dvfs.offset, gpu.dvfs.mask, 0);
+ for (i = 5; i >= 0; i--)
+  clk_disable_unprepare(gpu.clocks[i]);
+ for (i = ARRAY_SIZE(gpu.clocks) - 1; i >= 6; i--)
   clk_disable_unprepare(gpu.clocks[i]);
  err = power_update(&gpu.top, true);
  if (err) ret = err;
@@ -197,7 +213,15 @@ PVRSRV_ERROR RgxSprdInit(PVRSRV_DEVICE_CONFIG *config,
  if (err) goto clocks_put;
  err = power_reg_get(dev, "rgx_dust_auto_shutdown", &gpu.automatic);
  if (err) goto clocks_put;
- rate = clk_get_rate(gpu.clocks[2]);
+ err = power_reg_get(dev, "dvfs_index_cfg", &gpu.dvfs);
+ if (err) goto clocks_put;
+ err = power_reg_get(dev, "gpu_qos", &gpu.qos);
+ if (err) goto clocks_put;
+ err = of_property_read_u32(dev->of_node, "sprd,dvfs-range-max", &gpu.index);
+ if (err) goto clocks_put;
+ err = of_property_read_u32_index(dev->of_node, "sprd,dvfs-khz", gpu.index, &gpu.khz);
+ if (err) goto clocks_put;
+ rate = (unsigned long)gpu.khz * 1000;
  if (!rate || rate > U32_MAX) { err = -EINVAL; goto clocks_put; }
  timing->ui32CoreClockSpeed = rate;
  timing->bEnableActivePM = IMG_TRUE;
@@ -207,6 +231,8 @@ PVRSRV_ERROR RgxSprdInit(PVRSRV_DEVICE_CONFIG *config,
  config->pfnPostPowerState = post_power;
  err = power_on(dev);
  if (err) goto clocks_put;
+ dev_info(dev, "GPU requested HW DVFS index %u (%u kHz), QoS 0x1ff66\n",
+          gpu.index, gpu.khz);
  gpu.dev = dev;
  return PVRSRV_OK;
 clocks_put:

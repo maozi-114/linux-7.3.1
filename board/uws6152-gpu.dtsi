@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Review candidate: include after existing PMIC/eMMC/display fragments.
- * Source: board/running-fdt.dts gpu@60000000 and phandles 0x02/04/0a/0e/54.
- * No DVFS/QoS/assigned-rate changes. Shipping rail and PLL mapping verified against legacy sources.
- */
+/* Original SharkL5 GPU power, hardware DVFS and QoS resources. */
 &{/soc} {
  gpu_aon_clk: clock-controller@32080000 {
   compatible = "sprd,sharkl5-aonapb-clk";
@@ -13,6 +10,10 @@
  gpu_clk_syscon: syscon@60100000 {
   compatible = "syscon";
   reg = <0 0x60100000 0 0x10000>;
+ };
+ gpu_dvfs: syscon@60110000 {
+  compatible = "syscon";
+  reg = <0 0x60110000 0 0x10000>;
  };
  gpu_clk: gpu-clk {
   compatible = "sprd,sharkl5-gpu-clk";
@@ -28,11 +29,16 @@
   gpu-supply = <&gpu_shipping_supply>;
   syscons = <&emmc_ph_2 0x30 0x02000000>,
             <&emmc_ph_2 0x28 0x02000000>,
-            <&emmc_ph_2 0x28 0x01000000>;
+            <&emmc_ph_2 0x28 0x01000000>,
+            <&gpu_dvfs 0x8c 0x7>, <&gpu_clk_syscon 0x10 0x1ffff>;
   syscon-names = "top_force_shutdown", "rgx_dust_force_shutdown",
-                 "rgx_dust_auto_shutdown";
+                 "rgx_dust_auto_shutdown", "dvfs_index_cfg", "gpu_qos";
+  /* Original operating points up to the board's dvfs-range-max. */
+  sprd,dvfs-range-max = <2>;
+  sprd,dvfs-khz = <384000 512000 614400>;
   clocks = <&pmic_aon_gate 8>, <&gpu_clk 0>, <&gpu_clk 1>,
-           <&gpu_clk 2>, <&gpu_clk 3>, <&gpu_clk 4>;
+           <&gpu_clk 2>, <&gpu_clk 3>, <&gpu_clk 4>,
+           <&display_pll 2>, <&display_pll 8>, <&display_pll 21>;
   status = "okay";
  };
 };

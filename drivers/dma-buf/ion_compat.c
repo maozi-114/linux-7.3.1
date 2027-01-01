@@ -328,8 +328,11 @@ static struct dma_buf *ion_allocate(unsigned long len, u32 flags)
 		align = CONFIG_CMA_ALIGNMENT;
 
 	cma_pages = cma_alloc(cma, pagecount, align, false);
-	if (!cma_pages)
+	if (!cma_pages) {
+		pr_warn_ratelimited("ION allocation failed: %lu pages, align %lu, task %s[%d]\n",
+				    pagecount, align, current->comm, current->pid);
 		goto free_buffer;
+	}
 
 	/* Clear the cma pages */
 	if (PageHighMem(cma_pages)) {

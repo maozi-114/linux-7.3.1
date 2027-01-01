@@ -8,6 +8,7 @@
 #include <linux/input.h>
 #include <linux/gpio/consumer.h>
 #include <linux/mutex.h>
+#include <linux/workqueue.h>
 #define HYN_SLOTS 5
 #define HYN_FINGERS 2
 struct hyn_point { u16 x, y; u8 id, pressure; bool down; };
@@ -16,6 +17,8 @@ struct hyn_ts_data {
  struct input_dev *input;
  struct gpio_desc *reset;
  struct mutex lock;
+ struct delayed_work recover;
+ bool frame_lost;
  u32 xmax, ymax;
  bool reverse_x, reverse_y, swap;
 };

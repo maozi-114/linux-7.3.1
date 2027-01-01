@@ -162,7 +162,7 @@ static int co5300_probe(struct mipi_dsi_device *dsi)
 	dsi->lp_rate = 20000000;
 	ctx->panel.prepare_prev_first = true;
 	ctx->backlight = devm_backlight_device_register(&dsi->dev,
-		dev_name(&dsi->dev), &dsi->dev, ctx, &co5300_backlight_ops, &props);
+		"sprd_backlight", &dsi->dev, ctx, &co5300_backlight_ops, &props);
 	if (IS_ERR(ctx->backlight))
 		return PTR_ERR(ctx->backlight);
 	ctx->panel.backlight = ctx->backlight;

@@ -56,7 +56,7 @@ int cst92xx_report(struct hyn_ts_data *ts, struct hyn_point *points)
    if (ret) continue;
   }
   /* Gesture/key payload is consumed but never exposed as debug commands. */
-  if (buf[4] >> 4) { ret = 0; break; }
+  if (buf[4] >> 4) { ret = -ENOMSG; break; }
   seen = 0;
   for (i = 0; i < n; i++) {
    u8 *p = buf + (i ? 7 + (i - 1) * 5 : 0);
@@ -68,12 +68,17 @@ int cst92xx_report(struct hyn_ts_data *ts, struct hyn_point *points)
    pt->x = (p[1] << 4) | (p[3] >> 4);
    pt->y = (p[2] << 4) | (p[3] & 0x0f);
    pt->pressure = p[4] & 0x7f;
-   if (pt->down && (pt->x > (ts->swap ? ts->ymax : ts->xmax) ||
-                   pt->y > (ts->swap ? ts->xmax : ts->ymax))) break;
+   pt->x = min_t(u16, pt->x, ts->swap ? ts->ymax : ts->xmax);
+   pt->y = min_t(u16, pt->y, ts->swap ? ts->xmax : ts->ymax);
   }
   ret = i == n ? n : -EPROTO;
   break;
  }
  ack = hyn_wr_reg(ts, 0xd000ab, 3, NULL, 0);
- return ret < 0 ? ret : ack ? ack : ret;
+ if (ack) {
+  usleep_range(200, 300);
+  ack = hyn_wr_reg(ts, 0xd000ab, 3, NULL, 0);
+  if (ack) dev_warn_ratelimited(&ts->client->dev, "touch ack failed: %d\n", ack);
+ }
+ return ret;
 }
