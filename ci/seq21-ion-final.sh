@@ -17,7 +17,7 @@ test -s out/vmlinux.o
 test -s out/Module.symvers
 echo 'd2f4af3e53e51a44cda4fc2eec1b08c8d3183d89f79842ebe3f591cb98819307  out/.config' | sha256sum -c -
 cp out/.config dsh-out/restored.config
-make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 drivers/usb/musb/musb_core.o drivers/usb/gadget/function/f_fs.o > dsh-out/objects.log 2>&1 || { tail -n 80 dsh-out/objects.log; exit 1; }
+make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 drivers/usb/musb/musb_core.o drivers/usb/musb/sharkl5.o > dsh-out/objects.log 2>&1 || { tail -n 80 dsh-out/objects.log; exit 1; }
 dtc -I dts -O dtb -i board -o board/uws6152-recovery.dtb board/uws6152-recovery.dts > dsh-out/dtc.log 2>&1
 make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 Image > dsh-out/build.log 2>&1 || { tail -n 80 dsh-out/build.log; exit 1; }
 cmp out/.config dsh-out/restored.config

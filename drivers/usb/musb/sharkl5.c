@@ -47,12 +47,25 @@ static int sharkl5_init(struct musb *musb)
  return 0;
 }
 static int sharkl5_exit(struct musb *musb) { return 0; }
+static void sharkl5_enable(struct musb *musb)
+{
+ u8 power = musb_readb(musb->mregs, MUSB_POWER);
+
+ /* Same peripheral connection decision as 4.14.98 sprd_musb_enable(). */
+ if (musb->gadget_driver && !is_host_active(musb))
+  power |= MUSB_POWER_SOFTCONN;
+ else
+  power &= ~MUSB_POWER_SOFTCONN;
+ musb_writeb(musb->mregs, MUSB_POWER, power);
+}
 static void sharkl5_disable(struct musb *musb)
 {
  musb_writeb(musb->mregs, MUSB_TESTMODE, 0);
 }
 static const struct musb_platform_ops sharkl5_ops = {
- .init = sharkl5_init, .exit = sharkl5_exit, .disable = sharkl5_disable,
+ .quirks = MUSB_REINIT_FIFO,
+ .init = sharkl5_init, .exit = sharkl5_exit,
+ .enable = sharkl5_enable, .disable = sharkl5_disable,
 };
 static int sharkl5_probe(struct platform_device *pdev)
 {

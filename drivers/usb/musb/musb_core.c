@@ -1192,6 +1192,8 @@ static void musb_enable_interrupts(struct musb *musb)
 /*
  * Program the HDRC to start (enable interrupts, dma, etc.).
  */
+static int ep_config_from_table(struct musb *musb);
+
 void musb_start(struct musb *musb)
 {
 	void __iomem    *regs = musb->mregs;
@@ -1199,6 +1201,18 @@ void musb_start(struct musb *musb)
 	u8		power;
 
 	musb_dbg(musb, "<== devctl %02x", devctl);
+
+	/* SharkL5 vendor enable reprograms the endpoint FIFO SRAM layout. */
+	if (musb->dyn_fifo && (musb->ops->quirks & MUSB_REINIT_FIFO)) {
+		u8 index = musb_readb(regs, MUSB_INDEX);
+		int ret = ep_config_from_table(musb);
+
+		musb_writeb(regs, MUSB_INDEX, index);
+		if (ret) {
+			dev_err(musb->controller, "FIFO reinitialization failed: %d\n", ret);
+			return;
+		}
+	}
 
 	musb_enable_interrupts(musb);
 	musb_writeb(regs, MUSB_TESTMODE, 0);
