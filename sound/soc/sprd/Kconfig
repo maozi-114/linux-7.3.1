@@ -17,4 +17,10 @@ config SND_SOC_SPRD_MCDT
 	  is used for sound stream transmission between audio subsystem
 	  and other AP/CP subsystem.
 
+config SND_SOC_SPRD_SHARKL5_AUDCP
+	bool "SharkL5 audio DSP boot controller"
+	depends on SND_SOC_SPRD=y && ARM64 && OF && MFD_SYSCON && SPRD_MBOX=y
+	help
+	  Load the SharkL5 audio DSP through the vendor boot interface.
+
 endmenu

@@ -156,6 +156,7 @@
 			phandle = <0xc4>;
 		};
 		ph_98: audio-mem@87400000 {
+			no-map;
 			reg = <0x00 0x87400000 0x00 0x400000>;
 			phandle = <0x98>;
 		};
@@ -164,6 +165,7 @@
 			phandle = <0xc6>;
 		};
 		ph_99: audiodsp-mem@89000000 {
+			no-map;
 			reg = <0x00 0x89000000 0x00 0x500000>;
 			phandle = <0x99>;
 		};
@@ -233,3 +235,28 @@
 /include/ "uws6152-usb.dtsi"
 
 /include/ "uws6152-fgu.dtsi"
+
+/ {
+	audiocp_boot {
+		mboxes = <&audcp_mbox 5>;
+		compatible = "sprd,sharkl5-audcp-boot";
+		sprd,pmu = <&emmc_ph_2>;
+		sprd,aon = <&pmic_aon_syscon>;
+		memory-region = <&ph_99>, <&ph_98>;
+		sprd,audcp-aon-iram = <0xa400 0x1000>;
+		sprd,cmdaddr = <0x87780000 0x400>;
+		sprd,smsg-addr = <0x87780400 0xa10>;
+	};
+};
+
+&{/soc} {
+	audcp_mbox: mailbox@320a0000 {
+		compatible = "sprd,sharkl5-mailbox";
+		reg = <0 0x320a0000 0 0x8000>, <0 0x320a8000 0 0x8000>;
+		interrupts = <0 82 4>, <0 83 4>, <0 84 4>;
+		interrupt-names = "inbox", "outbox", "supp-outbox";
+		clocks = <&pmic_aon_gate 18>;
+		clock-names = "enable";
+		#mbox-cells = <1>;
+	};
+};
