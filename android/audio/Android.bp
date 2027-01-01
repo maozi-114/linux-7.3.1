@@ -1,4 +1,21 @@
 // SPDX-License-Identifier: Apache-2.0
+cc_library_shared {
+    name: "audio.primary.uws6152",
+    vendor: true,
+    relative_install_path: "hw",
+    srcs: ["legacy-primary.c"],
+    shared_libs: ["liblog", "libtinyalsa"],
+    header_libs: ["libhardware_headers", "libaudio_system_headers"],
+    cflags: ["-Wall", "-Wextra", "-Werror", "-Wno-unused-parameter"],
+}
+
+cc_binary {
+    name: "uws6152-alsa-probe",
+    vendor: true,
+    srcs: ["alsa-probe.c"],
+    cflags: ["-Wall", "-Wextra", "-Werror"],
+}
+
 cc_binary {
     name: "android.hardware.audio.service-aidl.uws6152",
     vendor: true,

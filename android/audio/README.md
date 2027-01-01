@@ -1,5 +1,29 @@
 # UWS6152 AIDL audio
 
+## Android 12 test path
+
+Android 12 supports AIDL IPC, but its stock audio framework uses HIDL audio.
+`legacy-primary.c` implements the standard `audio_hw_device` primary module
+for the existing AOSP HIDL adapter, using tinyalsa and ALSA PCM C0D0 directly.
+Use `audio-android12.mk` instead of `audio.mk` for this product. Do not include
+both product fragments. High-version systems use the native AIDL service.
+
+The standalone remote `audio-hal.yml` workflow builds ARM and ARM64 primary
+modules using frozen AOSP VNDK30 headers, the runner's Android NDK, and tinyalsa.
+It does not require a full AOSP checkout. The native AIDL service still needs
+the matching AOSP source/build environment and is not built by that workflow.
+No HAL is installed merely by compiling it. Real PCM endpoints and codec/DSP
+routes must exist before playback/capture can work; errors are propagated.
+
+Blob audit: `/vendor/lib/hw/audio.primary.ums312.so` has 18 direct DT_NEEDED
+dependencies. The shipping `audio_pcm.xml` references 17 distinct device IDs;
+`audio_route.xml` references 109 distinct control names. The blob also accesses
+private DSP dump/voice nodes and `/sys/devices/platform/audiocp_boot` control.
+For a verbatim legacy kernel port the blob is a useful comparison, but for the
+standard ALSA path a small primary backend avoids restoring that entire ABI.
+
+## Native AIDL target
+
 Target: Android 16 AOSP `hardware/interfaces` commit
 `5688f7eb1e117ed26e642a695de300b7683acb87`, audio.core V3. Android 17/18
 must be compiled and tested against their own platform interfaces and VTS.
@@ -30,3 +54,9 @@ The current kernel has no registered sound card. Required hardware chain from
 4.14.98: AUDCP firmware boot and access, mailbox/audio SIPC command transport,
 VBC v4 DAI, DMA PCM, SC2730 digital/analog codec, and the board machine route.
 Core ALSA config alone does not complete this chain.
+
+`uws6152-alsa-probe` enumerates the actual `/dev/snd` PCM endpoints and queries
+`PCM_INFO` / `HW_REFINE` using the standard ALSA UAPI. It does not start PCM
+streaming. The static ARM64 version compiles and executes on the current GSI;
+it currently reports `/dev/snd: No such file or directory`, as expected before
+the hardware chain is registered. Use it again after the machine driver probes.

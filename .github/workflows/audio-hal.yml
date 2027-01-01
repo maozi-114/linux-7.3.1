@@ -1,0 +1,28 @@
+name: UWS6152 standard ALSA primary audio HAL
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: audio-hal-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  audio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: audio-deps
+          key: audio-vndk30-5f9884aa-tinyalsa-870e9b96-v1
+      - name: Build ARM and ARM64 audio primary and ALSA probe
+        run: bash ci/build-audio-hal.sh 2>&1 | tee audio-build.log
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: audio-primary-${{ github.sha }}
+          path: |
+            audio-out/
+            audio-build.log
+          retention-days: 7
