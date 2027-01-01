@@ -29,4 +29,5 @@ cp out/arch/arm64/boot/Image dsh-out/Image
 cp out/drivers/gpu/pvr/pvrsrvkm.ko dsh-out/pvrsrvkm.ko
 cp out/Module.symvers dsh-out/Module.symvers
 cp board/uws6152-recovery.dtb dsh-out/board.dtb
+cp out/.config dsh-out/kernel.config
 (cd dsh-out && sha256sum Image pvrsrvkm.ko Module.symvers kernel.config board.dtb > SHA256SUMS)
