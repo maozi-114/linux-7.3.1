@@ -31,12 +31,11 @@ for opt in CROSS_MEMORY_ATTACH ANDROID_BINDERFS ANDROID_BINDER_IPC USERFAULTFD H
 done
 grep -Fx 'CONFIG_ARM64_RECOVERY_DTB_PATH="board/uws6152-recovery.dtb"' out/.config
 grep -Fx 'SUBLEVEL = 1' Makefile
-# The previous run linked Image successfully; only PVR's PAN API changed.
+# Reuse the ACK build output and incrementally rebuild the DPU wake fix.
 cmp dsh-out/restored.config out/.config
-sha256sum out/arch/arm64/boot/Image out/vmlinux > dsh-out/kernel-before.sha256
-build drivers/gpu/pvr/services/server/env/linux/osfunc_arm64.o > dsh-out/objects.log 2>&1 || { tail -n 100 dsh-out/objects.log; exit 1; }
+build drivers/gpu/drm/sprd/sprd_dpu.o > dsh-out/objects.log 2>&1 || { tail -n 100 dsh-out/objects.log; exit 1; }
+build Image > dsh-out/build.log 2>&1 || { tail -n 100 dsh-out/build.log; exit 1; }
 build drivers/gpu/pvr/pvrsrvkm.ko > dsh-out/gpu.log 2>&1 || { tail -n 100 dsh-out/gpu.log; exit 1; }
-sha256sum -c dsh-out/kernel-before.sha256
 cmp dsh-out/android.config out/.config
 cp out/Module.symvers dsh-out/Module.symvers
 llvm-nm out/vmlinux > dsh-out/kernel-symbols.txt

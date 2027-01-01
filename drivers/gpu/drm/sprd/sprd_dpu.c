@@ -690,8 +690,8 @@ static void sprd_crtc_mode_set_nofb(struct drm_crtc *crtc)
 			dpu->ctx.if_type = SPRD_DPU_IF_EDPI;
 	}
 
- if (dpu->data && dpu->data->sharkl5) sprd_dpu_init(dpu);
-	sprd_dpi_init(dpu);
+	if (!(dpu->data && dpu->data->sharkl5))
+		sprd_dpi_init(dpu);
 }
 
 static void sprd_crtc_atomic_enable(struct drm_crtc *crtc,
@@ -699,7 +699,15 @@ static void sprd_crtc_atomic_enable(struct drm_crtc *crtc,
 {
 	struct sprd_dpu *dpu = to_sprd_crtc(crtc);
 
- if (!(dpu->data && dpu->data->sharkl5)) sprd_dpu_init(dpu);
+	/*
+	 * DPMS wake can change active without changing mode, so mode_set_nofb
+	 * is not called after atomic_disable has masked all DPU interrupts.
+	 * SharkL5's commit tail enables the CRTC before programming planes;
+	 * restore the controller here before any EDPI transfer is submitted.
+	 */
+	sprd_dpu_init(dpu);
+	if (dpu->data && dpu->data->sharkl5)
+		sprd_dpi_init(dpu);
 
 	drm_crtc_vblank_on(&dpu->base);
 }
