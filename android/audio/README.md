@@ -14,6 +14,10 @@ It does not require a full AOSP checkout. The native AIDL service still needs
 the matching AOSP source/build environment and is not built by that workflow.
 No HAL is installed merely by compiling it. Real PCM endpoints and codec/DSP
 routes must exist before playback/capture can work; errors are propagated.
+On the existing working branch, dispatch the already registered
+`kernel-arm64.yml` workflow with `target=audio`. GitHub returns 404 when trying
+to dispatch the new `audio-hal.yml` before it exists on the default branch.
+This does not require creating or changing another branch.
 
 Blob audit: `/vendor/lib/hw/audio.primary.ums312.so` has 18 direct DT_NEEDED
 dependencies. The shipping `audio_pcm.xml` references 17 distinct device IDs;

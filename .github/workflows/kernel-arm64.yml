@@ -2,6 +2,14 @@ name: UWS6152 ACK patch and Android configuration
 on:
   workflow_dispatch:
     inputs:
+      target:
+        description: Build the kernel or standalone Android 12 primary audio HAL
+        required: false
+        type: choice
+        default: kernel
+        options:
+          - kernel
+          - audio
       source_ref:
         description: Existing candidate commit to build using this branch cache scope
         required: false
@@ -23,27 +31,42 @@ jobs:
         with:
           ref: ${{ inputs.source_ref || github.ref }}
       - name: Install tools
+        if: ${{ inputs.target != 'audio' }}
         run: sudo apt-get update -qq && sudo apt-get install -y clang lld llvm make flex bison bc libssl-dev libelf-dev ccache ripgrep device-tree-compiler
       - name: Verify original compiler
+        if: ${{ inputs.target != 'audio' }}
         id: toolchain
         run: |
           hash=$(clang --version | sha256sum | cut -d' ' -f1)
           test "$hash" = 3635b8631d4ebcd8ed7586f4e01e7a6b44407de9d38db6e01daca9c242ed7a53
           echo "hash=$hash" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
+        if: ${{ inputs.target != 'audio' }}
         id: ccache
         with:
           path: ${{ env.CCACHE_DIR }}
           key: arm64-v2-recovery-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: arm64-v2-recovery-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-53137038078-1
       - uses: actions/cache/restore@v4
+        if: ${{ inputs.target != 'audio' }}
         id: objects
         with:
           path: out
           key: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-53137038078-1
       - name: Build ACK watch kernel and matching GPU with restored output
+        if: ${{ inputs.target != 'audio' }}
         run: bash ci/seq21-ion-final.sh
+      - uses: actions/cache@v4
+        if: ${{ inputs.target == 'audio' }}
+        with:
+          path: audio-deps
+          key: audio-vndk30-5f9884aa-tinyalsa-870e9b96-v1
+      - name: Build standard ALSA primary audio HAL
+        if: ${{ inputs.target == 'audio' }}
+        run: |
+          mkdir -p audio-out
+          bash ci/build-audio-hal.sh 2>&1 | tee audio-out/build.log
       - uses: actions/cache/save@v4
         if: ${{ !cancelled() && steps.ccache.outcome == 'success' }}
         with:
@@ -57,6 +80,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: gpu-final-image-${{ github.sha }}-${{ github.run_attempt }}
-          path: dsh-out/
+          name: ${{ inputs.target == 'audio' && 'audio-primary' || 'gpu-final-image' }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ inputs.target == 'audio' && 'audio-out/' || 'dsh-out/' }}
           retention-days: 7
