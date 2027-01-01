@@ -231,3 +231,5 @@
 /include/ "uws6152-gpu.dtsi"
 
 /include/ "uws6152-usb.dtsi"
+
+/include/ "uws6152-fgu.dtsi"
