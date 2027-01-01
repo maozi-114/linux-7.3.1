@@ -196,9 +196,17 @@ static void r11p1_bus_width(struct sdhci_host *host, int width)
 {
 	u8 ctrl = sdhci_readb(host, SDHCI_HOST_CONTROL);
 
-	/* Clear both retained width bits, even after masking host capabilities. */
+	/* R11P1 HOST_CONTROL matches the standard SDHCI width bits. */
 	ctrl &= ~(SDHCI_CTRL_4BITBUS | SDHCI_CTRL_8BITBUS);
+	if (width == MMC_BUS_WIDTH_8)
+		ctrl |= SDHCI_CTRL_8BITBUS;
+	else if (width == MMC_BUS_WIDTH_4)
+		ctrl |= SDHCI_CTRL_4BITBUS;
 	sdhci_writeb(host, ctrl, SDHCI_HOST_CONTROL);
+	if (width != MMC_BUS_WIDTH_1)
+		dev_info(mmc_dev(host->mmc), "R11P1 bus width=%u ctrl=%02x clock=%u\n",
+			 1U << width, sdhci_readb(host, SDHCI_HOST_CONTROL),
+			 host->mmc->actual_clock);
 }
 static void r11p1_signaling(struct sdhci_host *host, unsigned int timing)
 {
@@ -439,6 +447,10 @@ static int r11p1_probe(struct platform_device *pdev)
 		goto disable_mux;
 	/* Constrain DT as well as capability registers, before core setup. */
 	host->mmc->caps = MMC_CAP_NONREMOVABLE;
+	if (normal_rw) {
+		host->quirks &= ~SDHCI_QUIRK_FORCE_1_BIT_DATA;
+		host->mmc->caps |= MMC_CAP_8_BIT_DATA | MMC_CAP_4_BIT_DATA;
+	}
 	host->mmc->caps2 = MMC_CAP2_NO_SD | MMC_CAP2_NO_SDIO | MMC_CAP2_BOOTPART_NOACC;
 	host->mmc->f_max = min_t(unsigned long, 25000000, p->base_rate / 2);
 	host->mmc->ocr_avail = MMC_VDD_29_30 | MMC_VDD_30_31;
@@ -452,7 +464,9 @@ static int r11p1_probe(struct platform_device *pdev)
 		     SDHCI_HOST_CONTROL2);
 	host->caps &= ~(SDHCI_CAN_DO_SDMA | SDHCI_CAN_DO_ADMA1 |
 	SDHCI_CAN_DO_HISPD |
-	SDHCI_CAN_DO_8BIT | SDHCI_CAN_64BIT | SDHCI_CAN_64BIT_V4);
+	SDHCI_CAN_64BIT | SDHCI_CAN_64BIT_V4);
+	if (!normal_rw)
+		host->caps &= ~SDHCI_CAN_DO_8BIT;
 	if (host->version < SDHCI_SPEC_400 ||
 	    !(host->caps & SDHCI_CAN_DO_ADMA2)) {
 		ret = -ENODEV;
