@@ -49,9 +49,12 @@ for audio_arch in arm arm64; do
     grep -E ' [BD] HMI$' "$audio_out/$audio_arch/exports.txt"
     "$audio_cc" -std=gnu11 -O2 -Wall -Wextra -Werror android/audio/alsa-probe.c \
         -o "$audio_out/$audio_arch/uws6152-alsa-probe"
+    "$audio_cc" "${audio_flags[@]}" -Wall -Wextra -Werror android/audio/hal-probe.c \
+        -ldl -o "$audio_out/$audio_arch/uws6152-hal-probe"
 done
 printf 'vndk_headers=%s\ntinyalsa=%s\n' "$audio_vndk_commit" "$audio_tinyalsa_commit" \
     > "$audio_out/sources.txt"
 cp "$audio_deps/tinyalsa/NOTICE" "$audio_out/tinyalsa-NOTICE"
 (cd "$audio_out" && sha256sum arm/audio.primary.uws6152.so arm64/audio.primary.uws6152.so \
-    arm/uws6152-alsa-probe arm64/uws6152-alsa-probe > SHA256SUMS)
+    arm/uws6152-alsa-probe arm64/uws6152-alsa-probe \
+    arm/uws6152-hal-probe arm64/uws6152-hal-probe > SHA256SUMS)
