@@ -47,6 +47,14 @@ static int sharkl5_init(struct musb *musb)
  return 0;
 }
 static int sharkl5_exit(struct musb *musb) { return 0; }
+static void sharkl5_read_fifo(struct musb_hw_ep *ep, u16 len, u8 *buffer)
+{
+ /* Use the byte-access FIFO path already supported by the vendor core.
+  * Bulk PIO currently reports RXCOUNT correctly but wide FIFO reads return
+  * zero data. Do not change the request size or consume extra FIFO bytes.
+  */
+ ioread8_rep(ep->fifo, buffer, len);
+}
 static void sharkl5_enable(struct musb *musb)
 {
  u8 power = musb_readb(musb->mregs, MUSB_POWER);
@@ -66,6 +74,7 @@ static const struct musb_platform_ops sharkl5_ops = {
  .quirks = MUSB_REINIT_FIFO,
  .init = sharkl5_init, .exit = sharkl5_exit,
  .enable = sharkl5_enable, .disable = sharkl5_disable,
+ .read_fifo = sharkl5_read_fifo,
 };
 static int sharkl5_probe(struct platform_device *pdev)
 {
