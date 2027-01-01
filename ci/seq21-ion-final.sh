@@ -17,10 +17,14 @@ test -s out/vmlinux.o
 test -s out/Module.symvers
 echo '735540d94bddc1e9d0e5849539bb520448d374a2f8aba0ef718a7402ae62fea4  out/.config' | sha256sum -c -
 cp out/.config dsh-out/restored.config
-make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 drivers/mmc/host/sdhci-sprd-r11p1-ro.o > dsh-out/objects.log 2>&1 || { tail -n 80 dsh-out/objects.log; exit 1; }
+scripts/config --file out/.config -e NET_KEY
+make O=out ARCH=arm64 LLVM=1 CC='ccache clang' olddefconfig
+grep -Fx 'CONFIG_NET_KEY=y' out/.config
+cp out/.config dsh-out/net-key.config
+make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 net/key/af_key.o > dsh-out/objects.log 2>&1 || { tail -n 80 dsh-out/objects.log; exit 1; }
 dtc -I dts -O dtb -i board -o board/uws6152-recovery.dtb board/uws6152-recovery.dts > dsh-out/dtc.log 2>&1
 make O=out ARCH=arm64 LLVM=1 CC='ccache clang' -j4 Image > dsh-out/build.log 2>&1 || { tail -n 80 dsh-out/build.log; exit 1; }
-cmp out/.config dsh-out/restored.config
+cmp out/.config dsh-out/net-key.config
 llvm-nm out/vmlinux > dsh-out/kernel-symbols.txt
 llvm-nm -u out/vmlinux > dsh-out/vmlinux-undefined.txt
 test ! -s dsh-out/vmlinux-undefined.txt
