@@ -446,7 +446,18 @@ EXPORT_SYMBOL(musb_dma_controller_destroy);
  */
 void musb_read_fifo(struct musb_hw_ep *hw_ep, u16 len, u8 *dst)
 {
-	return hw_ep->musb->io.read_fifo(hw_ep, len, dst);
+	static atomic_t path_budget = ATOMIC_INIT(6);
+	u32 header[6];
+
+	hw_ep->musb->io.read_fifo(hw_ep, len, dst);
+	if (hw_ep->epnum && len == sizeof(header) &&
+	    atomic_dec_if_positive(&path_budget) >= 0) {
+		memcpy(header, dst, sizeof(header));
+		dev_info(hw_ep->musb->controller,
+			"usb-path fifo ep=%u header=%08x,%08x,%08x,%08x,%08x,%08x\n",
+			hw_ep->epnum, header[0], header[1], header[2],
+			header[3], header[4], header[5]);
+	}
 }
 
 void musb_write_fifo(struct musb_hw_ep *hw_ep, u16 len, const u8 *src)

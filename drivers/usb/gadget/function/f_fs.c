@@ -874,11 +874,31 @@ static void ffs_user_copy_worker(struct work_struct *work)
 						   work);
 	int ret = io_data->status;
 	bool kiocb_has_eventfd = io_data->kiocb->ki_flags & IOCB_EVENTFD;
+	static atomic_t path_budget = ATOMIC_INIT(6);
+	bool path_check = io_data->read && ret == 24 &&
+		atomic_dec_if_positive(&path_budget) >= 0;
+	void __user *path_user = iter_is_ubuf(&io_data->data) ?
+		io_data->data.ubuf : NULL;
+	u32 path_header[6] = {};
+
+	if (path_check) {
+		memcpy(path_header, io_data->buf, sizeof(path_header));
+		pr_info("usb-path ffs-buffer header=%08x,%08x,%08x,%08x,%08x,%08x\n",
+			path_header[0], path_header[1], path_header[2], path_header[3],
+			path_header[4], path_header[5]);
+	}
 
 	if (io_data->read && ret > 0) {
 		if (mmget_not_zero(io_data->mm)) {
 			kthread_use_mm(io_data->mm);
 			ret = ffs_copy_to_iter(io_data->buf, ret, &io_data->data);
+			if (path_check && path_user) {
+				unsigned long missing = copy_from_user(path_header,
+					path_user, sizeof(path_header));
+				pr_info("usb-path ffs-user copied=%d missing=%lu header=%08x,%08x,%08x,%08x,%08x,%08x\n",
+					ret, missing, path_header[0], path_header[1],
+					path_header[2], path_header[3], path_header[4], path_header[5]);
+			}
 			kthread_unuse_mm(io_data->mm);
 			mmput(io_data->mm);
 		} else {
