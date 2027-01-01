@@ -1169,6 +1169,11 @@ void musb_ep_restart(struct musb *musb, struct musb_request *req)
 	musb_ep_select(musb->mregs, req->epnum);
 	if (req->tx) {
 		txstate(musb, req);
+	} else if (musb->ops->quirks & MUSB_RX_RESTART_DRAIN) {
+		/* OUT data can arrive before the first request is queued.
+		 * As in the SPRD PIO path, consume it instead of flushing it.
+		 */
+		rxstate(musb, req);
 	} else {
 		csr = musb_readw(epio, MUSB_RXCSR);
 		csr |= MUSB_RXCSR_FLUSHFIFO | MUSB_RXCSR_P_WZC_BITS;
