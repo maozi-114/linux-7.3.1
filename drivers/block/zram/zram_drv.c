@@ -36,6 +36,7 @@
 #include <linux/rcupdate.h>
 
 #include "zram_drv.h"
+#include "zram_ioctl.h"
 
 static DEFINE_IDR(zram_index_idr);
 /* idr index must be protected */
@@ -100,7 +101,7 @@ static void slot_unlock(struct zram *zram, unsigned long index)
 	clear_and_wake_up_bit(ZRAM_ENTRY_LOCK_BIT, lock);
 }
 
-static inline bool init_done(struct zram *zram)
+bool init_done(struct zram *zram)
 {
 	return zram->disksize;
 }
@@ -227,18 +228,7 @@ struct zram_pp_slot {
 	struct list_head	entry;
 };
 
-/*
- * A post-processing bucket is, essentially, a size class, this defines
- * the range (in bytes) of pp-slots sizes in particular bucket.
- */
-#define PP_BUCKET_SIZE_RANGE	64
-#define NUM_PP_BUCKETS		((PAGE_SIZE / PP_BUCKET_SIZE_RANGE) + 1)
-
-struct zram_pp_ctl {
-	struct list_head	pp_buckets[NUM_PP_BUCKETS];
-};
-
-static struct zram_pp_ctl *init_pp_ctl(void)
+struct zram_pp_ctl *init_pp_ctl(void)
 {
 	struct zram_pp_ctl *ctl;
 	u32 idx;
@@ -263,7 +253,7 @@ static void release_pp_slot(struct zram *zram, struct zram_pp_slot *pps)
 	kfree(pps);
 }
 
-static void release_pp_ctl(struct zram *zram, struct zram_pp_ctl *ctl)
+void release_pp_ctl(struct zram *zram, struct zram_pp_ctl *ctl)
 {
 	u32 idx;
 
@@ -489,17 +479,6 @@ static int read_from_zspool_raw(struct zram *zram, struct page *page,
 				unsigned long index);
 static int read_from_zspool(struct zram *zram, struct page *page,
 			    unsigned long index);
-
-struct zram_wb_ctl {
-	/* idle list is accessed only by the writeback task, no concurency */
-	struct list_head idle_reqs;
-	/* done list is accessed concurrently, protect by done_lock */
-	struct list_head done_reqs;
-	wait_queue_head_t done_wait;
-	spinlock_t done_lock;
-	atomic_t num_inflight;
-	struct rcu_head rcu;
-};
 
 struct zram_wb_req {
 	unsigned long blk_idx;
@@ -824,7 +803,7 @@ static void release_wb_req(struct zram_wb_req *req)
 	kfree(req);
 }
 
-static void release_wb_ctl(struct zram_wb_ctl *wb_ctl)
+void release_wb_ctl(struct zram_wb_ctl *wb_ctl)
 {
 	if (!wb_ctl)
 		return;
@@ -845,7 +824,7 @@ static void release_wb_ctl(struct zram_wb_ctl *wb_ctl)
 	kfree_rcu(wb_ctl, rcu);
 }
 
-static struct zram_wb_ctl *init_wb_ctl(struct zram *zram)
+struct zram_wb_ctl *init_wb_ctl(struct zram *zram)
 {
 	struct zram_wb_ctl *wb_ctl;
 	int i;
@@ -859,6 +838,7 @@ static struct zram_wb_ctl *init_wb_ctl(struct zram *zram)
 	atomic_set(&wb_ctl->num_inflight, 0);
 	init_waitqueue_head(&wb_ctl->done_wait);
 	spin_lock_init(&wb_ctl->done_lock);
+	wb_ctl->processed_bytes = 0;
 
 	for (i = 0; i < zram->wb_batch_size; i++) {
 		struct zram_wb_req *req;
@@ -1004,6 +984,8 @@ static int zram_complete_done_reqs(struct zram *zram,
 		err = zram_writeback_complete(zram, req);
 		if (err)
 			ret = err;
+		else
+			wb_ctl->processed_bytes += PAGE_SIZE;
 
 		atomic_dec(&wb_ctl->num_inflight);
 		release_pp_slot(zram, req->pps);
@@ -1026,9 +1008,8 @@ static struct zram_wb_req *zram_select_idle_req(struct zram_wb_ctl *wb_ctl)
 	return req;
 }
 
-static int zram_writeback_slots(struct zram *zram,
-				struct zram_pp_ctl *ctl,
-				struct zram_wb_ctl *wb_ctl)
+int zram_writeback_slots(struct zram *zram, struct zram_pp_ctl *ctl,
+			 struct zram_wb_ctl *wb_ctl)
 {
 	unsigned long blk_idx = INVALID_BDEV_BLOCK;
 	struct zram_wb_req *req = NULL;
@@ -1196,9 +1177,9 @@ static int parse_mode(char *val, u32 *mode)
 	return 0;
 }
 
-static void scan_slots_for_writeback(struct zram *zram, u32 mode,
-				     unsigned long lo, unsigned long hi,
-				     struct zram_pp_ctl *ctl)
+void scan_slots_for_writeback(struct zram *zram, u32 mode,
+			      unsigned long lo, unsigned long hi,
+			      struct zram_pp_ctl *ctl)
 {
 	unsigned long index = lo;
 
@@ -1707,11 +1688,7 @@ static int comp_params_store(struct zram *zram, u32 prio, s32 level,
 	comp_params_reset(zram, prio);
 
 	if (dict_path) {
-		sz = kernel_read_file_from_path(dict_path, 0,
-						&zram->params[prio].dict,
-						INT_MAX,
-						NULL,
-						READING_POLICY);
+		sz = read_comp_algo_dictionary(&zram->params[prio].dict, dict_path);
 		if (sz < 0) {
 			pr_err("failed to load dictionary %s (err=%zd)\n",
 			       dict_path, sz);
@@ -2254,7 +2231,7 @@ static int write_incompressible_page(struct zram *zram, struct page *page,
 	 */
 	handle = zs_malloc(zram->mem_pool, PAGE_SIZE,
 			   GFP_NOIO | __GFP_NOWARN |
-			   __GFP_HIGHMEM | __GFP_MOVABLE, page_to_nid(page));
+			   __GFP_HIGHMEM | __GFP_MOVABLE | __GFP_CMA, page_to_nid(page));
 	if (IS_ERR_VALUE(handle))
 		return PTR_ERR((void *)handle);
 
@@ -2318,7 +2295,7 @@ static int zram_write_page(struct zram *zram, struct page *page,
 
 	handle = zs_malloc(zram->mem_pool, comp_len,
 			   GFP_NOIO | __GFP_NOWARN |
-			   __GFP_HIGHMEM | __GFP_MOVABLE, page_to_nid(page));
+			   __GFP_HIGHMEM | __GFP_MOVABLE | __GFP_CMA, page_to_nid(page));
 	if (IS_ERR_VALUE(handle)) {
 		zcomp_stream_put(zstrm);
 		return PTR_ERR((void *)handle);
@@ -2984,6 +2961,8 @@ static const struct block_device_operations zram_devops = {
 	.open = zram_open,
 	.submit_bio = zram_submit_bio,
 	.swap_slot_free_notify = zram_slot_free_notify,
+	.ioctl = zram_ioctl,
+	.compat_ioctl = blkdev_compat_ptr_ioctl,
 	.owner = THIS_MODULE
 };
 

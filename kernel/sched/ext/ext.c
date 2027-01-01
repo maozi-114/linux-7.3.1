@@ -24,6 +24,11 @@
 
 DEFINE_RAW_SPINLOCK(scx_sched_lock);
 
+bool scx_allow_proxy_exec(const struct task_struct *p)
+{
+	return true;
+}
+
 /*
  * NOTE: sched_ext is in the process of growing multiple scheduler support and
  * scx_root usage is in a transitional state. Naked dereferences are safe if the
@@ -72,6 +77,7 @@ static LIST_HEAD(scx_tasks);
 /* ops enable/disable */
 DEFINE_MUTEX(scx_enable_mutex);
 DEFINE_STATIC_KEY_FALSE(__scx_enabled);
+EXPORT_SYMBOL_GPL(__scx_enabled);
 DEFINE_PERCPU_RWSEM(scx_fork_rwsem);
 static atomic_t scx_enable_state_var = ATOMIC_INIT(SCX_DISABLED);
 static DEFINE_RAW_SPINLOCK(scx_bypass_lock);
@@ -256,6 +262,7 @@ MODULE_PARM_DESC(bypass_lb_intv_us, "bypass load balance interval in microsecond
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/sched_ext.h>
+#undef CREATE_TRACE_POINTS
 
 static void run_deferred(struct rq *rq);
 static bool task_dead_and_done(struct task_struct *p);
@@ -1085,6 +1092,10 @@ static void schedule_deferred_locked(struct rq *rq)
 	 * the time to IRQ re-enable shouldn't be long.
 	 */
 	schedule_deferred(rq);
+}
+
+void scx_proxy_reenqueue_retry(struct rq *rq, struct task_struct *next)
+{
 }
 
 void schedule_dsq_reenq(struct scx_sched *sch, struct scx_dispatch_q *dsq,
@@ -3103,6 +3114,10 @@ static void set_next_task_scx(struct rq *rq, struct task_struct *p, bool first)
 		if (tick_nohz_full_cpu(cpu_of(rq)))
 			tick_nohz_dep_set_cpu(cpu_of(rq), TICK_DEP_BIT_SCHED);
 	}
+}
+
+void scx_proxy_donor_start(struct rq *rq)
+{
 }
 
 static enum scx_cpu_preempt_reason
@@ -5158,6 +5173,7 @@ DEFINE_SCHED_CLASS(ext) = {
 	.uclamp_enabled		= 1,
 #endif
 };
+EXPORT_SYMBOL_GPL(ext_sched_class);
 
 s32 scx_init_dsq(struct scx_dispatch_q *dsq, u64 dsq_id, struct scx_sched *sch)
 {

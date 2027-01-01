@@ -15,6 +15,10 @@
 #include <linux/seq_file.h>
 #include <linux/debugfs.h>
 #include <linux/pm_wakeirq.h>
+#include <linux/irq.h>
+#include <linux/irqdesc.h>
+#include <linux/wakeup_reason.h>
+#include <linux/string.h>
 #include <trace/events/power.h>
 
 #include "power.h"
@@ -31,6 +35,8 @@ bool events_check_enabled __read_mostly;
 /* First wakeup IRQ seen by the kernel in the last cycle. */
 static unsigned int wakeup_irq[2] __read_mostly;
 static DEFINE_RAW_SPINLOCK(wakeup_irq_lock);
+static unsigned int pm_wakeup_irq_number[2];
+static char pm_wakeup_irq_name[2][MAX_WAKEUP_REASON_IRQ_NAME_LEN];
 
 /* If greater than 0 and the system is suspending, terminate the suspend. */
 static atomic_t pm_abort_suspend __read_mostly;
@@ -834,6 +840,37 @@ void pm_wakeup_dev_event(struct device *dev, unsigned int msec, bool hard)
 }
 EXPORT_SYMBOL_GPL(pm_wakeup_dev_event);
 
+void pm_get_active_wakeup_sources(char *pending_wakeup_source, size_t max)
+{
+	struct wakeup_source *ws, *last_active_ws = NULL;
+	int srcuidx, len = 0;
+	bool active = false;
+
+	srcuidx = srcu_read_lock(&wakeup_srcu);
+	list_for_each_entry_rcu_locked(ws, &wakeup_sources, entry) {
+		if (ws->active && len < max) {
+			if (!active)
+				len += scnprintf(pending_wakeup_source, max,
+						"Pending Wakeup Sources: ");
+			len += scnprintf(pending_wakeup_source + len, max - len,
+				"%s ", ws->name);
+			active = true;
+		} else if (!active &&
+			   (!last_active_ws ||
+			    ktime_to_ns(ws->last_time) >
+			    ktime_to_ns(last_active_ws->last_time))) {
+			last_active_ws = ws;
+		}
+	}
+	if (!active && last_active_ws) {
+		scnprintf(pending_wakeup_source, max,
+				"Last active Wakeup Source: %s",
+				last_active_ws->name);
+	}
+	srcu_read_unlock(&wakeup_srcu, srcuidx);
+}
+EXPORT_SYMBOL_GPL(pm_get_active_wakeup_sources);
+
 void pm_print_active_wakeup_sources(void)
 {
 	struct wakeup_source *ws;
@@ -872,6 +909,7 @@ bool pm_wakeup_pending(void)
 {
 	unsigned long flags;
 	bool ret = false;
+	char suspend_abort[MAX_SUSPEND_ABORT_LEN];
 
 	raw_spin_lock_irqsave(&events_lock, flags);
 	if (events_check_enabled) {
@@ -886,6 +924,10 @@ bool pm_wakeup_pending(void)
 	if (ret) {
 		pm_pr_dbg("Wakeup pending, aborting suspend\n");
 		pm_print_active_wakeup_sources();
+		pm_get_active_wakeup_sources(suspend_abort,
+					     MAX_SUSPEND_ABORT_LEN);
+		log_suspend_abort_reason(suspend_abort);
+		pr_info("PM: %s\n", suspend_abort);
 	}
 
 	return ret || atomic_read(&pm_abort_suspend) > 0;
@@ -908,12 +950,19 @@ void pm_wakeup_clear(unsigned int irq_number)
 {
 	raw_spin_lock_irq(&wakeup_irq_lock);
 
-	if (irq_number && wakeup_irq[0] == irq_number)
+	if (irq_number && wakeup_irq[0] == irq_number) {
 		wakeup_irq[0] = wakeup_irq[1];
-	else
+		pm_wakeup_irq_number[0] = pm_wakeup_irq_number[1];
+		strscpy(pm_wakeup_irq_name[0], pm_wakeup_irq_name[1], sizeof(pm_wakeup_irq_name[0]));
+	} else {
 		wakeup_irq[0] = 0;
+		pm_wakeup_irq_number[0] = 0;
+		pm_wakeup_irq_name[0][0] = '\0';
+	}
 
 	wakeup_irq[1] = 0;
+	pm_wakeup_irq_number[1] = 0;
+	pm_wakeup_irq_name[1][0] = '\0';
 
 	raw_spin_unlock_irq(&wakeup_irq_lock);
 
@@ -921,25 +970,71 @@ void pm_wakeup_clear(unsigned int irq_number)
 		atomic_set(&pm_abort_suspend, 0);
 }
 
+void pm_print_wakeup_irq(void)
+{
+	unsigned long flags;
+	unsigned int irq[2];
+	char name[2][MAX_WAKEUP_REASON_IRQ_NAME_LEN];
+	int i;
+
+	if (!READ_ONCE(pm_wakeup_irq_number[0]) && !READ_ONCE(pm_wakeup_irq_number[1]))
+		return;
+
+	raw_spin_lock_irqsave(&wakeup_irq_lock, flags);
+	for (i = 0; i < 2; i++) {
+		irq[i] = pm_wakeup_irq_number[i];
+		if (irq[i]) {
+			strscpy(name[i], pm_wakeup_irq_name[i], sizeof(name[i]));
+			pm_wakeup_irq_number[i] = 0;
+			pm_wakeup_irq_name[i][0] = '\0';
+		}
+	}
+	raw_spin_unlock_irqrestore(&wakeup_irq_lock, flags);
+
+	for (i = 0; i < 2; i++) {
+		if (irq[i]) {
+			pm_pr_dbg("Triggering wakeup from IRQ %u\n", irq[i]);
+			pr_warn("pm_system_irq_wakeup: %u triggered %s\n", irq[i], name[i]);
+		}
+	}
+}
+
 void pm_system_irq_wakeup(unsigned int irq_number)
 {
 	unsigned long flags;
+	struct irq_desc *desc;
+	const char *name = "(unnamed)";
+	int idx = -1;
 
 	raw_spin_lock_irqsave(&wakeup_irq_lock, flags);
 
-	if (wakeup_irq[0] == 0)
+	if (wakeup_irq[0] == 0) {
 		wakeup_irq[0] = irq_number;
-	else if (wakeup_irq[1] == 0)
+		idx = 0;
+	} else if (wakeup_irq[1] == 0) {
 		wakeup_irq[1] = irq_number;
-	else
+		idx = 1;
+	} else {
 		irq_number = 0;
+	}
 
-	pm_pr_dbg("Triggering wakeup from IRQ %d\n", irq_number);
+	if (irq_number) {
+		desc = irq_to_desc(irq_number);
+		if (desc == NULL)
+			name = "stray irq";
+		else if (desc->action && desc->action->name)
+			name = desc->action->name;
+
+		pm_wakeup_irq_number[idx] = irq_number;
+		strscpy(pm_wakeup_irq_name[idx], name, sizeof(pm_wakeup_irq_name[idx]));
+	}
 
 	raw_spin_unlock_irqrestore(&wakeup_irq_lock, flags);
 
-	if (irq_number)
+	if (irq_number) {
+		log_irq_wakeup_reason(irq_number);
 		pm_system_wakeup();
+	}
 }
 
 unsigned int pm_wakeup_irq(void)

@@ -1,4 +1,4 @@
-name: UWS6152 GPU module for AIO configuration
+name: UWS6152 ACK patch and Android configuration
 on:
   workflow_dispatch:
     inputs:
@@ -35,14 +35,14 @@ jobs:
         with:
           path: ${{ env.CCACHE_DIR }}
           key: arm64-v2-recovery-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: arm64-v2-recovery-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-53115801696-1
+          restore-keys: arm64-v2-recovery-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-53117596848-1
       - uses: actions/cache/restore@v4
         id: objects
         with:
           path: out
           key: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-53115801696-1
-      - name: Build USB and compat candidate with restored output
+          restore-keys: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-53117596848-1
+      - name: Build ACK watch kernel and matching GPU with restored output
         run: bash ci/seq21-ion-final.sh
       - uses: actions/cache/save@v4
         if: ${{ !cancelled() && steps.ccache.outcome == 'success' }}

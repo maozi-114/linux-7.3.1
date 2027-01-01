@@ -254,6 +254,7 @@ struct signal_struct {
 						 * and may have inconsistent
 						 * permissions.
 						 */
+	ANDROID_OEM_DATA(1);
 } __randomize_layout;
 
 /*

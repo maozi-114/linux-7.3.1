@@ -1279,6 +1279,10 @@ Kernel parameters
 			can be useful when debugging issues that require an SLB
 			miss to occur.
 
+	disable_dma32=	[KNL]
+			Dynamically disable ZONE_DMA32 on kernels compiled with
+			CONFIG_ZONE_DMA32=y.
+
 	disable=	[IPV6]
 			See Documentation/networking/ipv6.rst.
 
@@ -2145,6 +2149,10 @@ Kernel parameters
 	hvc_iucv_allow=	[S390]	Comma-separated list of z/VM user IDs.
 				If specified, z/VM IUCV HVC accepts connections
 				from listed z/VM user IDs only.
+
+	hvc_dcc.enable=	[ARM,ARM64]	Enable DCC driver at runtime. For GKI,
+				disabled at runtime by default to prevent
+				crashes in devices which do not support DCC.
 
 	hv_nopvspin	[X86,HYPER_V,EARLY]
 			Disables the paravirt spinlock optimizations
@@ -3086,7 +3094,7 @@ Kernel parameters
 			CONFIG_KUNIT to be set to be fully enabled. The
 			default value can be overridden via
 			KUNIT_DEFAULT_ENABLED.
-			Default is 1 (enabled)
+			Default is 0 (disabled)
 
 	kvm.ignore_msrs=[KVM] Ignore guest accesses to unhandled MSRs.
 			Default is 0 (don't ignore, but inject #GP)
@@ -3243,6 +3251,37 @@ Kernel parameters
 			max_snp_asid == min_sev_asid-1, will effectively make
 			SEV-ES unusable.
 
+	kvm-arm.host_s2=
+			[KVM,ARM,EARLY] Configure the host stage-2 memory pool.
+			Format: <mode>[,keep=<size>]
+
+			cma: (default) Use a CMA region for the host stage-2
+			     memory pool, allowing it to be reclaimed by the
+			     host when not in use.
+
+			carveout: Use a static carveout for the host stage-2
+			          memory pool.
+
+			keep=<size>:
+				  Specify an amount of memory (in bytes, with
+				  optional K/M/G suffix) to retain in the
+				  hypervisor's host stage-2 pool after init,
+				  preventing the host from completely draining
+				  it at boot. This only makes sense with the
+				  mode "cma".
+
+	kvm-arm.hyp_lm_size_mb=
+			[KVM,ARM,EARLY] Maximum amount of contiguous memory mappable in
+			the pKVM hypervisor linear map, in MB. Any attempt to map more
+			memory than this into pKVM stage-1 at run-time may be fatal.
+
+	kvm-arm.iommu_pgt_mem=nn[KMG]
+			[KVM,ARM,EARLY]
+			Memory allocated for the IOMMU pool from the KVM carveout
+			when running in protected mode (See kvm-arm.mode=). If
+			unset or smaller than the IOMMU driver requires, the driver
+			fails to register and pKVM runs without DMA isolation.
+
 	kvm-arm.mode=
 			[KVM,ARM,EARLY] Select one of KVM/arm64's modes of
 			operation.
@@ -3267,6 +3306,17 @@ Kernel parameters
 			command-line.
 			"nested" and "protected" are experimental and should be
 			used with extreme caution.
+
+	kvm-arm.protected_modules=
+			[KVM,ARM] List of pKVM modules to load before the host
+			is deprevileged.
+
+			This option only applies when booting with
+			kvm-arm.mode=protected.
+
+	kvm-arm.protected_prefault=
+			[KVM,ARM] Minimum order for each protected VM fault.
+			This range from 0 (default) to 9.
 
 	kvm-arm.vgic_v3_group0_trap=
 			[KVM,ARM,EARLY] Trap guest accesses to GICv3 group-0
@@ -3331,6 +3381,22 @@ Kernel parameters
 	kvm-intel.nested=
 			[KVM,Intel] Control nested virtualization feature in
 			KVM/VMX. Default is 1 (enabled).
+
+	kvm-intel.pkvm= [KVM,Intel,EARLY] If CONFIG_PKVM_INTEL is set, control
+			whether to enable pKVM hypervisor, i.e. deprivilege the
+			host as a VM running in non-root VMX mode under the
+			control of pKVM hypervisor that is running in root VMX
+			mode and allows running guests whose state is protected
+			from the host. Default is 0 (disabled).
+
+	kvm-intel.pkvm_relax_cpu_bugs=
+			[KVM,Intel] If kvm-intel.pkvm=1, control whether run
+			pKVM hypervisor when pKVM is not able to mitigate all
+			CPU vulnerabilities. By default, this parameter is true
+			to allow pKVM hypervisor to run to enable pKVM usage
+			even when it cannot mitigate all CPU vulnerabilities
+			for the development purpose. It should be set to false
+			for the production purpose.
 
 	kvm-intel.unrestricted_guest=
 			[KVM,Intel] Control KVM's use of unrestricted guest
@@ -5572,6 +5638,13 @@ Kernel parameters
 			[KNL] Number of legacy pty's. Overwrites compiled-in
 			default number.
 
+	pvmfw=size[KMG][@offset[KMG]]
+			[KVM,X86-64] Physical memory region containing the Protected VM
+			Firmware (pvmfw) provided by the bootloader. If pKVM hypervisor
+			is enabled, it protects the pvmfw memory region from the host
+			and runs protected guests with pvmfw as their entry point
+			to ensure their secure boot.
+
 	quiet		[KNL,EARLY] Disable most log messages
 
 	r128=		[HW,DRM]
@@ -6289,6 +6362,21 @@ Kernel parameters
 
 	rcutorture.verbose= [KNL]
 			Enable additional printk() statements.
+
+	rcupdate.rcu_boot_end_delay= [KNL]
+			Minimum time in milliseconds from the start of boot
+			that must elapse before the boot sequence can be marked
+			complete from RCU's perspective, after which RCU's
+			behavior becomes more relaxed. The default value is also
+			configurable via CONFIG_RCU_BOOT_END_DELAY.
+			Userspace can also mark the boot as completed
+			sooner by writing the time in milliseconds, say once
+			userspace considers the system as booted, to:
+			/sys/module/rcupdate/parameters/rcu_boot_end_delay
+			Or even just writing a value of 0 to this sysfs node.
+			The sysfs node can also be used to extend the delay
+			to be larger than the default, assuming the marking
+			of boot complete has not yet occurred.
 
 	rcupdate.rcu_cpu_stall_ftrace_dump= [KNL]
 			Dump ftrace buffer after reporting RCU CPU
@@ -7824,6 +7912,25 @@ Kernel parameters
 
 			See also Documentation/trace/ftrace.rst "trace options"
 			section.
+
+	trace_remote=[remote-info]
+			[FTRACE] Configure a trace remote instance at boot.
+			Format: <name>[^option1[^option2...]][,event1[,event2...]]
+
+			Supported options:
+
+			dump_on_panic   - Enable dumping the trace buffer on
+					  panic.
+			dmesg           - Redirect tracing output to dmesg.
+			buf_size=<size> - Set the trace buffer size (e.g. 2M).
+			poll=<ms>       - Set the trace remote polling interval
+					  in milliseconds.
+
+			Events are a comma-separated list of events to enable.
+			If events are specified, tracing is automatically enabled.
+
+			Multiple remotes can be configured by specifying this
+			parameter multiple times.
 
 	trace_trigger=[trigger-list]
 			[FTRACE] Add an event trigger on specific events.

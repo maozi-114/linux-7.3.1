@@ -380,6 +380,7 @@ static bool find_exported_symbol_in_section(const struct symsearch *syms,
 	fsa->crc = symversion(syms->crcs, sym - syms->start);
 	fsa->sym = sym;
 	fsa->license = (sym_flags & KSYM_FLAG_GPL_ONLY) ? GPL_ONLY : NOT_GPL_ONLY;
+	fsa->is_protected = sym_flags & KSYM_FLAG_PROTECTED;
 
 	return true;
 }
@@ -604,6 +605,7 @@ static const struct module_attribute modinfo_##field = {              \
 
 MODINFO_ATTR(version);
 MODINFO_ATTR(srcversion);
+MODINFO_ATTR(scmversion);
 
 static void setup_modinfo_import_ns(struct module *mod, const char *s)
 {
@@ -1086,6 +1088,7 @@ const struct module_attribute *const modinfo_attrs[] = {
 	&module_uevent,
 	&modinfo_version,
 	&modinfo_srcversion,
+	&modinfo_scmversion,
 	&modinfo_import_ns,
 	&modinfo_initstate,
 	&modinfo_coresize,
@@ -1298,6 +1301,15 @@ static const struct kernel_symbol *resolve_symbol(struct module *mod,
 		goto getname;
 	}
 
+#ifdef CONFIG_MODULE_SIG
+	if (fsa.is_protected && !mod->sig_ok) {
+		pr_warn("%s: Cannot use protected symbol %s\n",
+			mod->name, name);
+		fsa.sym = ERR_PTR(-EACCES);
+		goto getname;
+	}
+#endif
+
 	err = ref_module(mod, fsa.owner);
 	if (err) {
 		fsa.sym = ERR_PTR(err);
@@ -1486,6 +1498,29 @@ void *__symbol_get(const char *symbol)
 }
 EXPORT_SYMBOL_GPL(__symbol_get);
 
+#ifdef CONFIG_MODULE_SIG_PROTECT
+static const char *protected_export_name(const struct protected_export *exp)
+{
+#ifdef CONFIG_HAVE_ARCH_PREL32_RELOCATIONS
+	return offset_to_ptr(&exp->name_offset);
+#else
+	return exp->name;
+#endif
+}
+
+static int cmp_export_name(const void *name, const void *exp)
+{
+	return strcmp(name, protected_export_name(exp));
+}
+
+static bool is_protected_export(const struct kernel_symbol *sym)
+{
+	return bsearch(kernel_symbol_name(sym), __start___kexporttab,
+		       __stop___kexporttab - __start___kexporttab,
+		       sizeof(*__start___kexporttab), cmp_export_name) != NULL;
+}
+#endif
+
 /*
  * Ensure that an exported symbol [global namespace] does not already exist
  * in the kernel or in some other module's exported symbol table.
@@ -1506,6 +1541,13 @@ static int verify_exported_symbols(struct module *mod)
 				module_name(fsa.owner));
 			return -ENOEXEC;
 		}
+#ifdef CONFIG_MODULE_SIG_PROTECT
+		if (!mod->sig_ok && is_protected_export(s)) {
+			pr_err("%s: exports protected symbol %s\n",
+			       mod->name, kernel_symbol_name(s));
+			return -EACCES;
+		}
+#endif
 	}
 	return 0;
 }
@@ -2614,12 +2656,14 @@ static void module_augment_kernel_taints(struct module *mod, struct load_info *i
 	}
 #ifdef CONFIG_MODULE_SIG
 	mod->sig_ok = info->sig_ok;
+#ifndef CONFIG_MODULE_SIG_PROTECT
 	if (!mod->sig_ok) {
 		pr_notice_once("%s: module verification failed: signature "
 			       "and/or required key missing - tainting "
 			       "kernel\n", mod->name);
 		add_taint_module(mod, TAINT_UNSIGNED_MODULE, LOCKDEP_STILL_OK);
 	}
+#endif
 #endif
 
 	/*

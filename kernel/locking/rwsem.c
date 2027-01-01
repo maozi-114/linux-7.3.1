@@ -32,6 +32,8 @@
 
 #ifndef CONFIG_PREEMPT_RT
 #include "lock_events.h"
+#include <trace/hooks/dtask.h>
+#include <trace/hooks/rwsem.h>
 
 /*
  * The least significant 2 bits of the owner value has the following
@@ -248,12 +250,20 @@ static inline void rwsem_set_nonspinnable(struct rw_semaphore *sem)
 
 static inline bool rwsem_read_trylock(struct rw_semaphore *sem, long *cntp)
 {
+	int ret = 0;
+
 	*cntp = atomic_long_add_return_acquire(RWSEM_READER_BIAS, &sem->count);
 
 	if (WARN_ON_ONCE(*cntp < 0))
 		rwsem_set_nonspinnable(sem);
 
 	if (!(*cntp & RWSEM_READ_FAILED_MASK)) {
+		rwsem_set_reader_owned(sem);
+		return true;
+	}
+
+	trace_android_vh_rwsem_read_trylock_failed(sem, cntp, &ret);
+	if (ret) {
 		rwsem_set_reader_owned(sem);
 		return true;
 	}
@@ -284,6 +294,23 @@ rwsem_owner_flags(struct rw_semaphore *sem, unsigned long *pflags)
 
 	*pflags = owner & RWSEM_OWNER_FLAGS_MASK;
 	return (struct task_struct *)(owner & ~RWSEM_OWNER_FLAGS_MASK);
+}
+
+/*
+ * Return the task struct pointer of the owner if it's a writer,
+ * NULL otherwise.
+ */
+struct task_struct *rwsem_writer_owner(struct rw_semaphore *sem)
+{
+	struct task_struct *owner;
+	long count, flags;
+
+	count = atomic_long_read(&sem->count);
+	owner = rwsem_owner_flags(sem, &flags);
+	if (!(count & RWSEM_WRITER_MASK) || (flags & (RWSEM_READER_OWNED |
+	    RWSEM_NONSPINNABLE)))
+		return NULL;
+	return owner;
 }
 
 /*
@@ -327,6 +354,7 @@ void __init_rwsem(struct rw_semaphore *sem, const char *name,
 #ifdef CONFIG_RWSEM_SPIN_ON_OWNER
 	osq_lock_init(&sem->osq);
 #endif
+	trace_android_vh_rwsem_init(sem);
 }
 EXPORT_SYMBOL(__init_rwsem);
 
@@ -341,6 +369,7 @@ struct rwsem_waiter {
 	enum rwsem_waiter_type type;
 	unsigned long timeout;
 	bool handoff_set;
+	bool donor_wakeup;
 };
 
 enum rwsem_wake_type {
@@ -412,6 +441,17 @@ struct rwsem_waiter *next_waiter(const struct rw_semaphore *sem,
 	return next;
 }
 
+static inline void rwsem_clear_curr_donor(struct task_struct *tsk)
+{
+	if (!sched_proxy_exec() || READ_ONCE(current->blocked_donor) != tsk)
+		return;
+
+	raw_spin_lock(&current->blocked_lock);
+	if (current->blocked_donor == tsk)
+		WRITE_ONCE(current->blocked_donor, NULL);
+	raw_spin_unlock(&current->blocked_lock);
+}
+
 /*
  * handle the lock release when processes blocked on it that can now run
  * - if we come here from up_xxxx(), then the RWSEM_FLAG_WAITERS bit must
@@ -430,17 +470,45 @@ static void rwsem_mark_wake(struct rw_semaphore *sem,
 			    enum rwsem_wake_type wake_type,
 			    struct wake_q_head *wake_q)
 {
-	struct rwsem_waiter *waiter, *next;
+	struct rwsem_waiter *w, *waiter, *next;
 	long oldcount, woken = 0, adjustment = 0;
+	struct task_struct *_donor, *donor;
 	struct list_head wlist;
 
 	lockdep_assert_held(&sem->wait_lock);
+
+	waiter = NULL;
+	donor = NULL;
+	/* Try to wake up our donor */
+	if (sched_proxy_exec()) {
+		raw_spin_lock(&current->blocked_lock);
+		_donor = current->blocked_donor;
+		if (_donor) {
+			raw_spin_lock_nested(&_donor->blocked_lock,
+					     SINGLE_DEPTH_NESTING);
+			if (__get_task_blocked_on(_donor) == (void *)sem) {
+				w = sem->first_waiter;
+				while ((waiter = w) != NULL) {
+					if (w->task == _donor) {
+						donor = _donor;
+						waiter->donor_wakeup = true;
+						break;
+					}
+					w = next_waiter(sem, waiter);
+				}
+				WARN_ON_ONCE(!waiter);
+			}
+			raw_spin_unlock(&_donor->blocked_lock);
+		}
+		raw_spin_unlock(&current->blocked_lock);
+	}
 
 	/*
 	 * Take a peek at the queue head waiter such that we can determine
 	 * the wakeup(s) to perform.
 	 */
-	waiter = sem->first_waiter;
+	if (!waiter)
+		waiter = sem->first_waiter;
 
 	if (waiter->type == RWSEM_WAITING_FOR_WRITE) {
 		if (wake_type == RWSEM_WAKE_ANY) {
@@ -451,6 +519,10 @@ static void rwsem_mark_wake(struct rw_semaphore *sem,
 			 * Readers, on the other hand, will block as they
 			 * will notice the queued writer.
 			 */
+			raw_spin_lock(&waiter->task->blocked_lock);
+			__clear_task_blocked_on(waiter->task, sem);
+			raw_spin_unlock(&waiter->task->blocked_lock);
+			rwsem_clear_curr_donor(waiter->task);
 			wake_q_add(wake_q, waiter->task);
 			lockevent_inc(rwsem_wake_writer);
 		}
@@ -571,6 +643,20 @@ static void rwsem_mark_wake(struct rw_semaphore *sem,
 		struct task_struct *tsk;
 
 		tsk = waiter->task;
+
+		/*
+		 * Note we have to call __clear_task_blocked_on()
+		 * prior to the smp_store_release() in order to avoid
+		 * the waiting task getting a spurious wakeup and
+		 * returning from rwsem_down_read_slowpath(), grabbing
+		 * the lock and blocking on a different lock. This
+		 * would confuse the sanity checks in
+		 * __clear_task_blocked_on() so call it first.
+		 */
+		raw_spin_lock(&tsk->blocked_lock);
+		__clear_task_blocked_on(tsk, sem);
+		raw_spin_unlock(&tsk->blocked_lock);
+		rwsem_clear_curr_donor(tsk);
 		get_task_struct(tsk);
 
 		/*
@@ -634,6 +720,15 @@ static inline bool rwsem_try_write_lock(struct rw_semaphore *sem,
 	count = atomic_long_read(&sem->count);
 	do {
 		bool has_handoff = !!(count & RWSEM_FLAG_HANDOFF);
+
+		/*
+		 * If we were proxy boosted, and chose to wakeup
+		 * the donor instead of the first waiter, ignore
+		 * the handoff flag in that case, so we don't end
+		 * up with no one waking the first waiter.
+		 */
+		if (waiter->donor_wakeup)
+			has_handoff = false;
 
 		if (has_handoff) {
 			/*
@@ -1020,6 +1115,8 @@ rwsem_down_read_slowpath(struct rw_semaphore *sem, long count, unsigned int stat
 	long rcnt = (count >> RWSEM_READER_SHIFT);
 	struct rwsem_waiter waiter, *first;
 	DEFINE_WAKE_Q(wake_q);
+	bool blocked_on_set;
+	bool already_on_list = false;
 
 	/*
 	 * To prevent a constant stream of readers from starving a sleeping
@@ -1079,13 +1176,16 @@ queue:
 		INIT_LIST_HEAD(&waiter.list);
 		sem->first_waiter = &waiter;
 	} else {
-		list_add_tail(&waiter.list, &first->list);
+		trace_android_vh_alter_rwsem_list_add(&waiter, sem, &already_on_list);
+		if (!already_on_list)
+			list_add_tail(&waiter.list, &first->list);
 	}
 
 	/* we're now waiting on the lock, but no longer actively locking */
 	count = atomic_long_add_return(adjustment, &sem->count);
 
 	rwsem_cond_wake_waiter(sem, count, &wake_q);
+	trace_android_vh_rwsem_wake(sem);
 	raw_spin_unlock_irq(&sem->wait_lock);
 
 	if (!wake_q_empty(&wake_q))
@@ -1097,7 +1197,9 @@ queue:
 	if (state == TASK_UNINTERRUPTIBLE)
 		hung_task_set_blocker(sem, BLOCKER_TYPE_RWSEM_READER);
 
+	blocked_on_set = false;
 	/* wait to be given the lock */
+	trace_android_vh_rwsem_read_wait_start(sem);
 	for (;;) {
 		if (!smp_load_acquire(&waiter.task)) {
 			/* Matches rwsem_mark_wake()'s smp_store_release(). */
@@ -1111,15 +1213,26 @@ queue:
 			/* Ordered by sem->wait_lock against rwsem_mark_wake(). */
 			break;
 		}
+		if (atomic_long_read(&sem->count) & RWSEM_WRITER_MASK) {
+			raw_spin_lock_irq(&current->blocked_lock);
+			__set_task_blocked_on(current, sem, BO_T_RWSEM);
+			raw_spin_unlock_irq(&current->blocked_lock);
+			blocked_on_set = true;
+		}
 		schedule_preempt_disabled();
 		lockevent_inc(rwsem_sleep_reader);
 		set_current_state(state);
+		if (blocked_on_set) {
+			clear_task_blocked_on(current, sem);
+			blocked_on_set = false;
+		}
 	}
 
 	if (state == TASK_UNINTERRUPTIBLE)
 		hung_task_clear_blocker();
 
 	__set_current_state(TASK_RUNNING);
+	trace_android_vh_rwsem_read_wait_finish(sem);
 	lockevent_inc(rwsem_rlock);
 	trace_contention_end(sem, 0);
 	return sem;
@@ -1127,6 +1240,7 @@ queue:
 out_nolock:
 	rwsem_del_wake_waiter(sem, &waiter, &wake_q);
 	__set_current_state(TASK_RUNNING);
+	trace_android_vh_rwsem_read_wait_finish(sem);
 	lockevent_inc(rwsem_rlock_fail);
 	trace_contention_end(sem, -EINTR);
 	return ERR_PTR(-EINTR);
@@ -1140,6 +1254,8 @@ rwsem_down_write_slowpath(struct rw_semaphore *sem, int state)
 {
 	struct rwsem_waiter waiter, *first;
 	DEFINE_WAKE_Q(wake_q);
+	bool blocked_on_set;
+	bool already_on_list = false;
 
 	/* do optimistic spinning and steal lock if possible */
 	if (rwsem_can_spin_on_owner(sem) && rwsem_optimistic_spin(sem)) {
@@ -1160,7 +1276,11 @@ rwsem_down_write_slowpath(struct rw_semaphore *sem, int state)
 
 	first = sem->first_waiter;
 	if (first) {
-		list_add_tail(&waiter.list, &first->list);
+		trace_android_vh_alter_rwsem_list_add(
+				&waiter,
+				sem, &already_on_list);
+		if (!already_on_list)
+			list_add_tail(&waiter.list, &first->list);
 		rwsem_cond_wake_waiter(sem, atomic_long_read(&sem->count),
 				       &wake_q);
 		if (!wake_q_empty(&wake_q)) {
@@ -1178,9 +1298,12 @@ rwsem_down_write_slowpath(struct rw_semaphore *sem, int state)
 		atomic_long_or(RWSEM_FLAG_WAITERS, &sem->count);
 	}
 
+	trace_android_vh_rwsem_wake(sem);
 	/* wait until we successfully acquire the lock */
+	trace_android_vh_rwsem_write_wait_start(sem);
 	set_current_state(state);
 	trace_contention_begin(sem, LCB_F_WRITE);
+	blocked_on_set = false;
 
 	if (state == TASK_UNINTERRUPTIBLE)
 		hung_task_set_blocker(sem, BLOCKER_TYPE_RWSEM_WRITER);
@@ -1212,9 +1335,19 @@ rwsem_down_write_slowpath(struct rw_semaphore *sem, int state)
 				goto trylock_again;
 		}
 
+		if (atomic_long_read(&sem->count) & RWSEM_WRITER_MASK) {
+			raw_spin_lock_irq(&current->blocked_lock);
+			__set_task_blocked_on(current, sem, BO_T_RWSEM);
+			blocked_on_set = true;
+			raw_spin_unlock_irq(&current->blocked_lock);
+		}
 		schedule_preempt_disabled();
 		lockevent_inc(rwsem_sleep_writer);
 		set_current_state(state);
+		if (blocked_on_set) {
+			clear_task_blocked_on(current, sem);
+			blocked_on_set = false;
+		}
 trylock_again:
 		raw_spin_lock_irq(&sem->wait_lock);
 	}
@@ -1223,6 +1356,7 @@ trylock_again:
 		hung_task_clear_blocker();
 
 	__set_current_state(TASK_RUNNING);
+	trace_android_vh_rwsem_write_wait_finish(sem);
 	raw_spin_unlock_irq(&sem->wait_lock);
 	lockevent_inc(rwsem_wlock);
 	trace_contention_end(sem, 0);
@@ -1230,6 +1364,7 @@ trylock_again:
 
 out_nolock:
 	__set_current_state(TASK_RUNNING);
+	trace_android_vh_rwsem_write_wait_finish(sem);
 	raw_spin_lock_irq(&sem->wait_lock);
 	rwsem_del_wake_waiter(sem, &waiter, &wake_q);
 	lockevent_inc(rwsem_wlock_fail);
@@ -1250,6 +1385,7 @@ static struct rw_semaphore *rwsem_wake(struct rw_semaphore *sem)
 
 	if (sem->first_waiter)
 		rwsem_mark_wake(sem, RWSEM_WAKE_ANY, &wake_q);
+	trace_android_vh_rwsem_wake_finish(sem);
 
 	raw_spin_unlock_irqrestore(&sem->wait_lock, flags);
 	wake_up_q(&wake_q);
@@ -1271,6 +1407,8 @@ static struct rw_semaphore *rwsem_downgrade_wake(struct rw_semaphore *sem)
 
 	if (sem->first_waiter)
 		rwsem_mark_wake(sem, RWSEM_WAKE_READ_OWNED, &wake_q);
+
+	trace_android_vh_rwsem_downgrade_wake_finish(sem);
 
 	raw_spin_unlock_irqrestore(&sem->wait_lock, flags);
 	wake_up_q(&wake_q);
@@ -1331,6 +1469,13 @@ static inline int __down_read_trylock(struct rw_semaphore *sem)
 			break;
 		}
 	}
+
+	if (!ret) {
+		trace_android_vh_rwsem_read_trylock_failed(sem, NULL, &ret);
+		if (ret)
+			rwsem_set_reader_owned(sem);
+	}
+
 	preempt_enable();
 	return ret;
 }
@@ -1685,6 +1830,7 @@ void up_write(struct rw_semaphore *sem)
 	__no_context_analysis
 {
 	rwsem_release(&sem->dep_map, _RET_IP_);
+	trace_android_vh_rwsem_write_finished(sem);
 	__up_write(sem);
 }
 EXPORT_SYMBOL(up_write);
@@ -1696,6 +1842,7 @@ void downgrade_write(struct rw_semaphore *sem)
 	__no_context_analysis
 {
 	lock_downgrade(&sem->dep_map, _RET_IP_);
+	trace_android_vh_rwsem_write_finished(sem);
 	__downgrade_write(sem);
 }
 EXPORT_SYMBOL(downgrade_write);

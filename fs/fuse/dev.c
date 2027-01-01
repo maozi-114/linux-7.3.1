@@ -14,6 +14,7 @@
 #include <linux/sched/signal.h>
 #include <linux/uio.h>
 #include <linux/miscdevice.h>
+#include <linux/namei.h>
 #include <linux/pagemap.h>
 #include <linux/file.h>
 #include <linux/slab.h>
@@ -22,6 +23,8 @@
 #include <linux/splice.h>
 #include <linux/sched.h>
 #include <linux/seq_file.h>
+#include <linux/fs.h>
+#include <uapi/linux/magic.h>
 
 #include "fuse_trace.h"
 
@@ -75,6 +78,8 @@ void fuse_chan_set_initialized(struct fuse_chan *fch, struct fuse_chan_param *pa
 		fch->minor = param->minor;
 		fch->max_write = param->max_write;
 		fch->max_pages = param->max_pages;
+		fch->bpf_backing_allowed = IS_ENABLED(CONFIG_FUSE_BPF) &&
+					   param->bpf_backing_allowed;
 
 		if (param->io_uring_enabled)
 			fuse_uring_conn_init(fch);
@@ -578,6 +583,11 @@ void fuse_chan_queue_forget(struct fuse_chan *fch, struct fuse_forget_link *forg
 {
 	struct fuse_iqueue *fiq = &fch->iq;
 
+	if (nodeid == 0) {
+		kfree(forget);
+		return;
+	}
+
 	forget->forget_one.nodeid = nodeid;
 	forget->forget_one.nlookup = nlookup;
 
@@ -707,7 +717,7 @@ static void request_wait_answer(struct fuse_req *req)
 
 	if (!fch->no_interrupt) {
 		/* Any signal may interrupt this */
-		err = wait_event_interruptible(req->waitq,
+		err = wait_event_freezable(req->waitq,
 					test_bit(FR_FINISHED, &req->flags));
 		if (!err)
 			return;
@@ -723,8 +733,9 @@ static void request_wait_answer(struct fuse_req *req)
 		bool removed;
 
 		/* Only fatal signals may interrupt this */
-		err = wait_event_killable(req->waitq,
-					test_bit(FR_FINISHED, &req->flags));
+		err = wait_event_state(req->waitq,
+					test_bit(FR_FINISHED, &req->flags),
+					(TASK_KILLABLE | TASK_FREEZABLE));
 		if (!err)
 			return;
 
@@ -744,9 +755,13 @@ static void request_wait_answer(struct fuse_req *req)
 wait_for_finish:
 	/*
 	 * Either request is already in userspace, or it was forced.
-	 * Wait it out.
+	 * Wait it out using an uninterruptible freezable sleep so system
+	 * suspend does not deadlock if FuseDaemon is already frozen, while
+	 * ignoring non-fatal signals.
 	 */
-	wait_event(req->waitq, test_bit(FR_FINISHED, &req->flags));
+	wait_event_state(req->waitq,
+			 test_bit(FR_FINISHED, &req->flags),
+			 (TASK_UNINTERRUPTIBLE | TASK_FREEZABLE));
 }
 
 static void __fuse_request_send(struct fuse_req *req)
@@ -768,6 +783,11 @@ static void __fuse_request_send(struct fuse_req *req)
 	request_wait_answer(req);
 	/* Pairs with smp_wmb() in fuse_request_end() */
 	smp_rmb();
+}
+
+static inline bool fuse_chan_bpf_backing_allowed(const struct fuse_chan *fch)
+{
+	return IS_ENABLED(CONFIG_FUSE_BPF) && fch->bpf_backing_allowed;
 }
 
 static void fuse_adjust_compat(struct fuse_chan *fch, struct fuse_args *args)
@@ -801,12 +821,26 @@ static void fuse_adjust_compat(struct fuse_chan *fch, struct fuse_args *args)
 			break;
 		}
 	}
+
+	if ((args->opcode == FUSE_LOOKUP ||
+	     args->opcode == (FUSE_LOOKUP | FUSE_POSTFILTER)) &&
+	    args->out_numargs > 1 && !fuse_chan_bpf_backing_allowed(fch)) {
+		/*
+		 * Keep out_numargs and out_args[1].value intact for callers
+		 * such as fuse_bpf_simple_request(), while clearing out_argvar
+		 * and out_args[1].size so fuse_copy_out_args() rejects any
+		 * trailing fuse_entry_bpf_out payload.
+		 */
+		args->out_argvar = false;
+		args->out_args[1].size = 0;
+	}
 }
 
 static void fuse_args_to_req(struct fuse_req *req, struct fuse_args *args)
 {
 	req->in.h.opcode = args->opcode;
 	req->in.h.nodeid = args->nodeid;
+	req->in.h.error_in = args->error_in;
 	req->in.h.uid = args->uid;
 	req->in.h.gid = args->gid;
 	req->in.h.pid = args->pid;
@@ -1975,6 +2009,59 @@ static ssize_t fuse_dev_do_write(struct fuse_dev *fud,
 	else
 		err = fuse_copy_out_args(cs, req->args, nbytes);
 	fuse_copy_finish(cs);
+
+	if (!err && req->in.h.opcode == FUSE_CANONICAL_PATH && !oh.error) {
+		char *path = (char *)req->args->out_args[0].value;
+
+		if (req->args->out_args[0].size == 0) {
+			req->out.h.error = -EBADMSG;
+		} else {
+			/* NUL-terminate inside the page; size<=PATH_MAX by construction */
+			path[min_t(unsigned int, req->args->out_args[0].size, PATH_MAX) - 1] = 0;
+			req->out.h.error =
+				kern_path(path, 0, req->args->canonical_path);
+		}
+	}
+
+	if (!err && !oh.error &&
+	    (req->in.h.opcode == FUSE_LOOKUP ||
+	     req->in.h.opcode == (FUSE_LOOKUP | FUSE_POSTFILTER)) &&
+	    req->args->out_numargs > 1 && req->args->out_args[1].size != 0 &&
+	    (!fuse_chan_bpf_backing_allowed(fch) ||
+	     req->args->out_args[1].size != sizeof(struct fuse_entry_bpf_out)))
+		err = -EINVAL;
+
+	if (!err && !oh.error &&
+	    (req->in.h.opcode == FUSE_LOOKUP ||
+	     req->in.h.opcode == (FUSE_LOOKUP | FUSE_POSTFILTER)) &&
+	    fuse_chan_bpf_backing_allowed(fch) &&
+	    req->args->out_numargs > 1 &&
+	    req->args->out_args[1].size == sizeof(struct fuse_entry_bpf_out)) {
+		struct fuse_entry_bpf_out *febo = (struct fuse_entry_bpf_out *)
+				req->args->out_args[1].value;
+		struct fuse_entry_bpf *feb = container_of(febo, struct fuse_entry_bpf, out);
+
+		if (febo->backing_action == FUSE_ACTION_REPLACE) {
+			struct file *bf = fget(febo->backing_fd);
+
+			if (bf) {
+				umode_t mode = file_inode(bf)->i_mode;
+
+				if (!S_ISREG(mode) && !S_ISDIR(mode)) {
+					fput(bf);
+					bf = ERR_PTR(-EINVAL);
+				} else if (bf->f_inode->i_sb->s_magic == FUSE_SUPER_MAGIC ||
+					   bf->f_inode->i_sb->s_stack_depth >=
+						FILESYSTEM_MAX_STACK_DEPTH) {
+					fput(bf);
+					bf = ERR_PTR(-ELOOP);
+				}
+			}
+			feb->backing_file = bf;
+		}
+		if (febo->bpf_action == FUSE_ACTION_REPLACE)
+			feb->bpf_file = fget(febo->bpf_fd);
+	}
 
 	spin_lock(&fpq->lock);
 	clear_bit(FR_LOCKED, &req->flags);

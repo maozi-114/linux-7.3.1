@@ -20,6 +20,7 @@
 #include <linux/err.h>
 #include <linux/list.h>
 #include <linux/mm.h>
+#include <linux/module.h>
 #include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/string.h>
@@ -29,14 +30,31 @@
 #include <linux/highmem.h>
 #include <linux/io.h>
 #include <linux/kmemleak.h>
+#include <linux/hugetlb.h>
+#include <linux/sched.h>
+#include <linux/jiffies.h>
+#define CREATE_TRACE_POINTS
 #include <trace/events/cma.h>
 
 #include "internal.h"
 #include "cma.h"
 #include "mm_init.h"
 
+#undef CREATE_TRACE_POINTS
+#include <trace/hooks/mm.h>
+
 struct cma cma_areas[MAX_CMA_AREAS];
 unsigned int cma_area_count;
+
+bool cma_folio_is_longterm_pinnable(struct folio *folio)
+{
+	/*
+	 * Explicitly allocated CMA folios own their CMA memory and can be
+	 * pinned even in ZONE_MOVABLE, as CMA memory cannot be offlined.
+	 * For now, only HugeTLB tracks these allocations with a folio flag.
+	 */
+	return folio_test_hugetlb(folio) && folio_test_hugetlb_cma(folio);
+}
 
 phys_addr_t cma_get_base(const struct cma *cma)
 {
@@ -181,6 +199,8 @@ static void __init cma_activate_area(struct cma *cma)
 	spin_lock_init(&cma->mem_head_lock);
 #endif
 	set_bit(CMA_ACTIVATED, &cma->flags);
+
+	android_init_vendor_data(cma, 1);
 
 	return;
 
@@ -791,6 +811,8 @@ static int cma_range_alloc(struct cma *cma, struct cma_memrange *cmr,
 	unsigned long start, pfn, mask, offset;
 	int ret = -EBUSY;
 	struct page *page = NULL;
+	int num_attempts = 0;
+	int max_retries = 5;
 
 	mask = cma_bitmap_aligned_mask(cma, align);
 	offset = cma_bitmap_aligned_offset(cma, cmr, align);
@@ -800,7 +822,9 @@ static int cma_range_alloc(struct cma *cma, struct cma_memrange *cmr,
 	if (bitmap_count > bitmap_maxno)
 		goto out;
 
+	trace_android_vh_cma_alloc_retry(cma->name, &max_retries);
 	for (start = 0; ; start = bitmap_no + mask + 1) {
+retry:
 		spin_lock_irq(&cma->lock);
 		/*
 		 * If the request is larger than the available number
@@ -813,9 +837,35 @@ static int cma_range_alloc(struct cma *cma, struct cma_memrange *cmr,
 		bitmap_no = bitmap_find_next_zero_area_off(cmr->bitmap,
 				bitmap_maxno, start, bitmap_count, mask,
 				offset);
+#ifdef CONFIG_ANDROID_VENDOR_OEM_DATA
+		trace_android_rvh_bitmap_find_best_next_area(cmr->bitmap,
+				bitmap_maxno, start, bitmap_count, mask,
+				offset, &bitmap_no, cma->android_vendor_data1);
+#endif
 		if (bitmap_no >= bitmap_maxno) {
-			spin_unlock_irq(&cma->lock);
-			break;
+			if ((num_attempts < max_retries) && (ret == -EBUSY)) {
+				spin_unlock_irq(&cma->lock);
+
+				if (fatal_signal_pending(current) ||
+				    (gfp & __GFP_NORETRY))
+					break;
+
+				/*
+				 * Page may be momentarily pinned by some other
+				 * process which has been scheduled out, e.g.
+				 * in exit path, during unmap call, or process
+				 * fork and so cannot be freed there. Sleep
+				 * for 100ms and retry the allocation.
+				 */
+				start = 0;
+				ret = -ENOMEM;
+				schedule_timeout_killable(msecs_to_jiffies(100));
+				num_attempts++;
+				goto retry;
+			} else {
+				spin_unlock_irq(&cma->lock);
+				break;
+			}
 		}
 
 		pfn = cmr->base_pfn + (bitmap_no << cma->order_per_bit);
@@ -870,6 +920,10 @@ static struct page *__cma_alloc_frozen(struct cma *cma,
 	int ret = -ENOMEM, r;
 	unsigned long i;
 	const char *name = cma ? cma->name : NULL;
+
+	if (WARN_ON_ONCE((gfp & GFP_KERNEL) == 0 ||
+		(gfp & ~(GFP_KERNEL|__GFP_COMP|__GFP_NOWARN|__GFP_NORETRY)) != 0))
+		return page;
 
 	if (!cma || !cma->count)
 		return page;
@@ -1066,6 +1120,7 @@ int cma_for_each_area(int (*it)(struct cma *cma, void *data), void *data)
 
 	return 0;
 }
+EXPORT_SYMBOL_GPL(cma_for_each_area);
 
 bool cma_intersects(struct cma *cma, unsigned long start, unsigned long end)
 {

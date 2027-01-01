@@ -491,6 +491,7 @@ struct task_struct *find_task_by_vpid(pid_t vnr)
 {
 	return find_task_by_pid_ns(vnr, task_active_pid_ns(current));
 }
+EXPORT_SYMBOL_GPL(find_task_by_vpid);
 
 struct task_struct *find_get_task_by_vpid(pid_t nr)
 {
@@ -651,6 +652,7 @@ struct task_struct *pidfd_get_task(int pidfd, unsigned int *flags)
 	*flags = f_flags;
 	return task;
 }
+EXPORT_SYMBOL_GPL(pidfd_get_task);
 
 /**
  * pidfd_create() - Create a new pid file descriptor.

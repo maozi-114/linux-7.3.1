@@ -454,10 +454,16 @@ config GDB_SCRIPTS
 
 endif # DEBUG_INFO
 
+config FORCE_FRAME_WARN_TO_2K
+	bool "Force FRAME_WARN to 2048 for 32-bit allmod/allyes builds"
+	default n
+	depends on !64BIT
+
 config FRAME_WARN
 	int "Warn for stack frames larger than"
 	range 0 8192
 	default 0 if KMSAN
+	default 2048 if FORCE_FRAME_WARN_TO_2K
 	default 2048 if GCC_PLUGIN_LATENT_ENTROPY
 	default 2048 if PARISC
 	default 1536 if (!64BIT && XTENSA)
@@ -615,6 +621,12 @@ config BUILTIN_MODULE_RANGES
 
 config WARN_CONTEXT_ANALYSIS
 	bool "Compiler context-analysis warnings"
+	# TODO(b/571940671, b/573304683): Context Analysis / Thread Safety
+	# Analysis in clang r614150 is missing lots of recent work to enable
+	# CA/TSA for C code for the Linux kernel.  Mark as BROKEN until the
+	# next compiler release roll (r639965), where upstream TSA fixes will
+	# be included.
+	depends on BROKEN
 	depends on CC_IS_CLANG && CLANG_VERSION >= 230000
 	# Branch profiling re-defines "if", which messes with the compiler's
 	# ability to analyze __cond_acquires(..), resulting in false positives.
@@ -1451,7 +1463,7 @@ config PROVE_LOCKING
 	 For more details, see Documentation/locking/lockdep-design.rst.
 
 config PROVE_RAW_LOCK_NESTING
-	bool "Enable raw_spinlock - spinlock nesting checks" if !ARCH_SUPPORTS_RT
+	bool "Enable raw_spinlock - spinlock nesting checks" if !PREEMPT_RT
 	depends on PROVE_LOCKING
 	default y if ARCH_SUPPORTS_RT
 	help
