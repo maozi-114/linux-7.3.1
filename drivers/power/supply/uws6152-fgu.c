@@ -3,7 +3,6 @@
 #include <linux/delay.h>
 #include <linux/devm-helpers.h>
 #include <linux/math64.h>
-#include <linux/gpio/consumer.h>
 #include <linux/module.h>
 #include <linux/nvmem-consumer.h>
 #include <linux/of.h>
@@ -13,7 +12,6 @@
 
 struct watch_fgu {
 	struct regmap *map;
-	struct gpio_desc *present;
 	struct power_supply *psy;
 	struct delayed_work refresh;
 	u32 base;
@@ -35,10 +33,8 @@ static int watch_get(struct power_supply *psy, enum power_supply_property prop,
 	int ret, mv, ma, ocv;
 
 	if (prop == POWER_SUPPLY_PROP_PRESENT) {
-		ret = gpiod_get_value_cansleep(f->present);
-		if (ret < 0)
-			return ret;
-		val->intval = ret;
+		/* UWS6152 watch has a permanently installed pack. */
+		val->intval = 1;
 		return 0;
 	}
 	ret = regmap_read(f->map, f->base + 0x2c, &raw);
@@ -107,9 +103,6 @@ static int watch_probe(struct platform_device *pdev)
 	ret = of_property_read_u32(dev->of_node, "reg", &f->base);
 	if (ret)
 		return ret;
-	f->present = devm_gpiod_get(dev, "bat-detect", GPIOD_IN);
-	if (IS_ERR(f->present))
-		return dev_err_probe(dev, PTR_ERR(f->present), "battery detect\n");
 	ret = nvmem_cell_read_u16(dev, "fgu_calib", &cal);
 	if (ret)
 		return dev_err_probe(dev, ret, "FGU calibration\n");
