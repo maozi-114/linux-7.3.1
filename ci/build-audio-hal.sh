@@ -4,6 +4,7 @@ cd "$GITHUB_WORKSPACE"
 audio_deps="$PWD/audio-deps"
 audio_out="$PWD/audio-out"
 mkdir -p "$audio_deps/headers" "$audio_deps/tinyalsa" "$audio_out"
+trap 'audio_result=$?; printf "%s\n" "$audio_result" > "$audio_out/exit-code.txt"' EXIT
 audio_vndk_commit=5f9884aa352825291757dfd6694b874ad8c1805e
 audio_tinyalsa_commit=870e9b969b117ade5d43ebb8b15b30bc84ce158e
 fetch_archive() {

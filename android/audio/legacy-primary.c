@@ -3,7 +3,7 @@
 #define LOG_TAG "uws6152-primary"
 #include <errno.h>
 #include <hardware/audio.h>
-#include <log/log.h>
+#include <android/log.h>
 #include <pthread.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -117,7 +117,7 @@ static int ensure_pcm(struct watch_stream *stream)
     stream->pcm = pcm_open(0, 0, (stream->input ? PCM_IN : PCM_OUT) | PCM_MONOTONIC,
                            &stream->config);
     if (!stream->pcm || !pcm_is_ready(stream->pcm)) {
-        ALOGE("PCM C0D0 %s: %s", stream->input ? "capture" : "playback",
+        __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, "PCM C0D0 %s: %s", stream->input ? "capture" : "playback",
               stream->pcm ? pcm_get_error(stream->pcm) : "allocation failed");
         if (stream->pcm) pcm_close(stream->pcm);
         stream->pcm = NULL;

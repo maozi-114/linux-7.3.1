@@ -65,6 +65,7 @@ jobs:
       - name: Build standard ALSA primary audio HAL
         if: ${{ inputs.target == 'audio' }}
         run: |
+          set -o pipefail
           mkdir -p audio-out
           bash ci/build-audio-hal.sh 2>&1 | tee audio-out/build.log
       - uses: actions/cache/save@v4
