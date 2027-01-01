@@ -27,6 +27,7 @@ struct watch_stream {
     struct pcm_config config;
     struct watch_device *device;
     audio_channel_mask_t channels;
+    audio_devices_t devices;
     bool input;
     uint64_t frames;
 };
@@ -89,18 +90,39 @@ static int stream_dump(const struct audio_stream *api, int fd)
     return 0;
 }
 
+static audio_devices_t stream_device(const struct audio_stream *api)
+{
+    struct watch_stream *stream = (struct watch_stream *)api;
+    pthread_mutex_lock(&stream->lock);
+    audio_devices_t devices = stream->devices;
+    pthread_mutex_unlock(&stream->lock);
+    return devices;
+}
+
+static int stream_set_device(struct audio_stream *api, audio_devices_t devices)
+{
+    struct watch_stream *stream = (struct watch_stream *)api;
+    pthread_mutex_lock(&stream->lock);
+    stream->devices = devices;
+    pthread_mutex_unlock(&stream->lock);
+    return 0;
+}
+
 static int stream_set_parameters(struct audio_stream *api, const char *parameters)
 {
-    (void)api;
-    (void)parameters;
+    const char *routing = strstr(parameters, "routing=");
+    if (routing) stream_set_device(api, strtoul(routing + strlen("routing="), NULL, 0));
     /* The machine driver owns the built-in speaker/microphone route. */
     return 0;
 }
 
 static char *stream_get_parameters(const struct audio_stream *api, const char *keys)
 {
-    (void)api;
-    (void)keys;
+    if (strstr(keys, "routing")) {
+        char result[48];
+        snprintf(result, sizeof(result), "routing=%u", stream_device(api));
+        return strdup(result);
+    }
     return strdup("");
 }
 
@@ -192,6 +214,12 @@ static int output_render_position(const struct audio_stream_out *api, uint32_t *
     return result;
 }
 
+static int output_next_timestamp(const struct audio_stream_out *api, int64_t *timestamp)
+{
+    (void)api; (void)timestamp;
+    return -ENOSYS;
+}
+
 static int input_gain(struct audio_stream_in *api, float gain)
 {
     (void)api; (void)gain;
@@ -244,6 +272,7 @@ static struct watch_stream *new_stream(struct watch_device *device, struct audio
         .get_buffer_size = buffer_size, .get_channels = channel_mask,
         .get_format = sample_format, .set_format = set_format, .standby = stream_standby,
         .dump = stream_dump, .set_parameters = stream_set_parameters,
+        .get_device = stream_device, .set_device = stream_set_device,
         .get_parameters = stream_get_parameters,
         .add_audio_effect = stream_effect, .remove_audio_effect = stream_effect,
     };
@@ -255,14 +284,16 @@ static int open_output(struct audio_hw_device *api, audio_io_handle_t handle,
                        struct audio_config *config, struct audio_stream_out **result,
                        const char *address)
 {
-    (void)handle; (void)devices; (void)flags; (void)address;
+    (void)handle; (void)flags; (void)address;
     struct watch_stream *stream = new_stream((struct watch_device *)api, config, false);
     if (!stream) return -ENOMEM;
+    stream->devices = devices;
     stream->api.out.write = output_write;
     stream->api.out.get_latency = output_latency;
     stream->api.out.set_volume = output_volume;
     stream->api.out.get_render_position = output_render_position;
     stream->api.out.get_presentation_position = output_position;
+    stream->api.out.get_next_write_timestamp = output_next_timestamp;
     *result = &stream->api.out;
     return 0;
 }
@@ -272,9 +303,10 @@ static int open_input(struct audio_hw_device *api, audio_io_handle_t handle,
                       struct audio_stream_in **result, audio_input_flags_t flags,
                       const char *address, audio_source_t source)
 {
-    (void)handle; (void)devices; (void)flags; (void)address; (void)source;
+    (void)handle; (void)flags; (void)address; (void)source;
     struct watch_stream *stream = new_stream((struct watch_device *)api, config, true);
     if (!stream) return -ENOMEM;
+    stream->devices = devices;
     stream->api.in.read = input_read;
     stream->api.in.set_gain = input_gain;
     stream->api.in.get_input_frames_lost = input_lost;
