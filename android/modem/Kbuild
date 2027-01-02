@@ -11,3 +11,5 @@ obj-m += sprd_spool73.o sprd_sipx73.o sprd_seth73.o
 sprd_spool73-y := $(cpdir)/sipc/spool.o
 sprd_sipx73-y := $(cpdir)/sipc/sipx.o
 sprd_seth73-y := $(cpdir)/sipc/seth.o
+obj-m += sprd_imsbr73.o
+sprd_imsbr73-y := $(addprefix ims_bridge/,imsbr_main.o imsbr_core.o imsbr_hooks.o imsbr_netlink.o imsbr_packet.o imsbr_sipc.o)

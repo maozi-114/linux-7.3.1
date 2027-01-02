@@ -55,7 +55,7 @@ static void sprd_cproc_init_debugfs(void);
 #define CPROC_WDT_FLASE  false
 /*used for ioremap to limit vmalloc size, shi yunlong*/
 #define CPROC_VMALLOC_SIZE_LIMIT 4096
-#define MAX_CPROC_ENTRY_NUM		0x10
+#define MAX_CPROC_ENTRY_NUM		0x11
 
 enum {
 	CP_NORMAL_STATUS = 0,
@@ -77,6 +77,7 @@ enum {
 	BE_CTRL_ON  = BIT(13),
 	BE_CTRL_OFF	= BIT(14),
 	BE_IOCTL    = BIT(15),
+	BE_ASSERT   = BIT(16),
 };
 
 enum {
@@ -305,6 +306,27 @@ static ssize_t cproc_proc_read(struct file *filp,
 	if ((flag & BE_RDONLY) == 0)
 		return -EPERM;
 
+	if (flag & BE_ASSERT) {
+		u32 addr;
+		char *reason;
+
+		rval = sipc_wait_lte_assert(&addr);
+		if (rval)
+			return rval;
+		base = cproc->initdata->base;
+		size = cproc->initdata->maxsz;
+		if (size < 0x400 || addr < base || addr - base > size - 0x400)
+			return -EFAULT;
+		reason = modem_ram_vmap_nocache(SOC_MODEM, addr, 0x400);
+		if (!reason)
+			return -ENOMEM;
+		len = strnlen(reason, 0x400);
+		pr_err("cptl: modem assert: %.*s\n", len, reason);
+		count = min_t(size_t, count, len);
+		rval = copy_to_user(buf, reason, count) ? -EFAULT : (int)count;
+		modem_ram_unmap(SOC_MODEM, reason);
+		return rval;
+	}
 	if ((flag & (BE_CPDUMP | BE_SEGMFG)) != 0) {
 		if (flag & BE_CPDUMP) {
 			base = cproc->initdata->base;
@@ -612,6 +634,12 @@ static ssize_t cproc_proc_write(struct file *filp,
 
 	if ((flag & BE_WRONLY) == 0) {
 		return -EPERM;
+	} else if (flag & BE_ASSERT) {
+		int ret = smsg_senddie(SIPC_ID_LTE);
+
+		if (ret)
+			return ret;
+		return count;
 	} else if ((flag & BE_CTRL_ON) != 0) {
 		pr_debug("%s: start!\n", __func__);
 		cproc->initdata->start(cproc);
@@ -876,6 +904,13 @@ static inline void sprd_cproc_fs_init(struct cproc_device *cproc)
 			cproc->procfs.entrys[i].name = "mem";
 			flag |= (BE_RDONLY | BE_CPDUMP);
 			ucnt++;
+			break;
+		case 7:
+			ucnt++;
+			if (strcmp(cproc->name, "cptl"))
+				continue;
+			cproc->procfs.entrys[i].name = "modemassert";
+			flag |= BE_RDONLY | BE_WRONLY | BE_ASSERT;
 			break;
 
 		default:

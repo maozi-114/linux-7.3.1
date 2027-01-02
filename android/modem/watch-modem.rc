@@ -5,3 +5,4 @@ on early-fs
     insmod /vendor/lib/modules/sprd_spool73.ko
     insmod /vendor/lib/modules/sprd_sipx73.ko
     insmod /vendor/lib/modules/sprd_seth73.ko
+    insmod /vendor/lib/modules/sprd_imsbr73.ko

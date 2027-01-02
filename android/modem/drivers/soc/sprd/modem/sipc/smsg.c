@@ -42,6 +42,15 @@
 
 static u8 channel2index[SMSG_CH_NR + 1];
 static u8 g_wakeup_flag;
+static DECLARE_WAIT_QUEUE_HEAD(lte_assert_wait);
+static atomic_t lte_assert_addr = ATOMIC_INIT(0);
+
+int sipc_wait_lte_assert(u32 *addr)
+{
+	return wait_event_interruptible(lte_assert_wait,
+			(*addr = atomic_xchg(&lte_assert_addr, 0)) != 0);
+}
+EXPORT_SYMBOL_GPL(sipc_wait_lte_assert);
 
 struct smsg_ipc *smsg_ipcs[SIPC_ID_NR];
 EXPORT_SYMBOL_GPL(smsg_ipcs);
@@ -108,6 +117,11 @@ static irqreturn_t smsg_irq_handler(void *ptr, void *private)
 	u8 ch_index;
 
 	msg = ptr;
+	if (ipc->dst == SIPC_ID_LTE && msg->type == SMSG_TYPE_ASSERT) {
+		atomic_set(&lte_assert_addr, msg->value);
+		wake_up_interruptible(&lte_assert_wait);
+		return IRQ_HANDLED;
+	}
 	/* if the first msg come after the irq wake up by sipc,
 	 * use prin_fo to output log
 	*/

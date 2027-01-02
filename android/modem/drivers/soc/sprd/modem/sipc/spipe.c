@@ -317,19 +317,35 @@ static struct platform_driver spipe_driver = {
 	.remove = spipe_remove,
 };
 
+static bool dvfs_ready;
+
 static int __init spipe_init(void)
 {
+	int ret;
+
 	spipe_class = class_create("spipe");
 	if (IS_ERR(spipe_class))
 		return PTR_ERR(spipe_class);
 
-	return platform_driver_register(&spipe_driver);
+	ret = platform_driver_register(&spipe_driver);
+	if (ret) {
+		class_destroy(spipe_class);
+		return ret;
+	}
+	/* Both CP DVFS endpoints share one control ring on SharkL5. */
+	ret = sbuf_create(SIPC_ID_LTE, SMSG_CH_DVFS, 1, 0x200, 0x200);
+	dvfs_ready = !ret;
+	if (ret)
+		pr_err("CP DVFS channel setup failed: %d\n", ret);
+	return 0;
 }
 
 static void __exit spipe_exit(void)
 {
-	class_destroy(spipe_class);
+	if (dvfs_ready)
+		sbuf_destroy(SIPC_ID_LTE, SMSG_CH_DVFS);
 	platform_driver_unregister(&spipe_driver);
+	class_destroy(spipe_class);
 }
 
 module_init(spipe_init);

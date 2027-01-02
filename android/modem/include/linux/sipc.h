@@ -186,6 +186,7 @@ static const struct sipc_config sipc_cfg[] = {
 	{SMSG_CH_DATA5, "seth5"}, /* chanel 20 */
 	{SMSG_CH_DATA6, "seth6"}, /* chanel 24 */
 	{SMSG_CH_DATA7, "seth7"}, /* chanel 25 */
+	{SMSG_CH_DATA8, "seth8"},
 	{SMSG_CH_VBC, "audio control"}, /* chanel 10 */
 	{SMSG_CH_PLAYBACK, "audio playback"}, /* chanel 11 */
 	{SMSG_CH_CAPTURE, "audio capture"}, /* chanel 12 */
@@ -226,6 +227,7 @@ enum {
 	SMSG_TYPE_DFS_RSP,
 	SMSG_TYPE_ASS_TRG,
 	SMSG_TYPE_HIGH_OFFSET, /* client sipc get high offset from host */
+	SMSG_TYPE_ASSERT,
 	SMSG_TYPE_NR,		/* total type number */
 };
 
@@ -314,6 +316,7 @@ int smsg_recv(u8 dst, struct smsg *msg, int timeout);
  *               it indicate it is a invalid chanel
  */
 u8 sipc_channel2index(u8 ch);
+int sipc_wait_lte_assert(u32 *addr);
 
 int smsg_ch_wake_unlock(u8 dst, u8 channel);
 

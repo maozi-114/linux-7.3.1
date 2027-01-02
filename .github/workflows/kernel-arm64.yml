@@ -150,7 +150,7 @@ jobs:
           if [[ $MODULE_SET == wcn ]]; then
             cp android/wcn/{sprdwcn73,sprdbt_tty}.ko android/wcn/wlan/sprdwl_ng.ko dsh-out/
           else
-            cp android/modem/{sprd_cproc73,sprd_sipc73,sprd_spipe73,sprd_spool73,sprd_sipx73,sprd_seth73}.ko dsh-out/
+            cp android/modem/sprd_*73.ko dsh-out/
           fi
           cp "android/$MODULE_SET/Module.symvers" "dsh-out/$MODULE_SET.symvers"
           cd dsh-out
