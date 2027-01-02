@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* External UMW2652, SDIO1. Electrical values from the shipping UWS6152 FDT. */
+&{/soc/aon/spi@32100000/pmic@0} {
+	regulators {
+		wcn_dcxo: ldo-vddsim1 {
+			regulator-name = "vddsim1";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <3750000>;
+		};
+		wcn_avdd: ldo-vddwcn {
+			regulator-name = "vddwcn";
+			regulator-min-microvolt = <900000>;
+			regulator-max-microvolt = <1845000>;
+		};
+		wcn_pa: ldo-vddwifipa {
+			regulator-name = "vddwifipa";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <3750000>;
+		};
+	};
+};
+&{/} {
+	wcn_32k: ext-32k {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <32768>;
+		clock-output-names = "ext-32k";
+	};
+	wcn_seq: wcn-pwrseq {
+		compatible = "sprd,uws6152-wcn-pwrseq";
+		sprd,pmic = <&{/soc/aon/spi@32100000/pmic@0}>;
+		enable-gpios = <&display_gpio 143 0>;
+		reset-gpios = <&display_gpio 161 1>;
+		dcxo18-supply = <&wcn_dcxo>;
+		avdd12-supply = <&wcn_avdd>;
+		avdd33-supply = <&wcn_pa>;
+		clocks = <&gpu_aon_clk 2>, <&pmic_aon_gate 3>;
+		clock-names = "clk_32k", "enable";
+		assigned-clocks = <&gpu_aon_clk 2>;
+		assigned-clock-parents = <&wcn_32k>;
+		assigned-clock-rates = <32768>;
+	};
+};
+&{/soc/ap-apb} {
+	wcn_sdio: sdio@71200000 {
+		compatible = "sprd,sdhci-r11";
+		reg = <0 0x71200000 0 0x1000>;
+		interrupts = <0 20 4>;
+		clocks = <&ph_1c 19>, <&ph_1b 23>;
+		clock-names = "sdio", "enable";
+		assigned-clocks = <&ph_1c 19>;
+		assigned-clock-parents = <&display_pll 22>;
+		bus-width = <4>;
+		no-sd;
+		no-mmc;
+		non-removable;
+		cap-sdio-irq;
+		keep-power-in-suspend;
+		sd-uhs-sdr50;
+		sd-uhs-sdr104;
+		sprd,phy-delay-sd-uhs-sdr50 = <0xff 0x0c 0x0e 0x0e>;
+		sprd,phy-delay-sd-uhs-sdr104 = <0x7f 0x8f 0x93 0x93>;
+		mmc-pwrseq = <&wcn_seq>;
+	};
+};
+&{/aliases} { mmc1 = &wcn_sdio; };

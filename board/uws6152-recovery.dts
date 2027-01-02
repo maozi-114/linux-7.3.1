@@ -235,6 +235,7 @@
 /include/ "uws6152-usb.dtsi"
 
 /include/ "uws6152-fgu.dtsi"
+/include/ "uws6152-wcn.dtsi"
 
 / {
 	audiocp_boot {

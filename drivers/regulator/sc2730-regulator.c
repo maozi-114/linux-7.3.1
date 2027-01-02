@@ -187,6 +187,7 @@ enum sc2730_regulator_id {
 	SC2730_LDO_VDDLDO1,
 	SC2730_LDO_VDDLDO2,
 	SC2730_LDO_VDDKPLED,
+	SC2730_LDO_VDDSIM1,
 };
 
 static const struct regulator_ops sc2730_regu_linear_ops = {
@@ -220,6 +221,9 @@ static const struct regulator_ops sc2730_regu_linear_ops = {
 }
 
 static const struct regulator_desc regulators[] = {
+	SC2730_REGU_LINEAR(LDO_VDDSIM1, "ldo-vddsim1", SC2730_REGULATOR_BASE + 0x188,
+			   BIT(0), SC2730_REGULATOR_BASE + 0x18c, GENMASK(7, 0),
+			   10000, 1200000, 3750000),
 	SC2730_REGU_LINEAR(DCDC_CPU, "dcdc-cpu", SC2730_POWER_PD_SW,
 			   SC2730_DCDC_CPU_PD_MASK, SC2730_DCDC_CPU_VOL,
 			   SC2730_DCDC_CPU_VOL_MASK, 3125, 0, 1596875),

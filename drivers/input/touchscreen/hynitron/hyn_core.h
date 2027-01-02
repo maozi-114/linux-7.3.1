@@ -11,6 +11,7 @@
 #include <linux/workqueue.h>
 #define HYN_SLOTS 5
 #define HYN_FINGERS 2
+#define HYN_PALM (HYN_FINGERS + 1)
 struct hyn_point { u16 x, y; u8 id, pressure; bool down; };
 struct hyn_ts_data {
  struct i2c_client *client;

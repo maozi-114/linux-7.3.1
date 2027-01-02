@@ -68,6 +68,16 @@ static irqreturn_t hyn_irq(int irq, void *data)
  }
  ts->frame_lost = false;
  cancel_delayed_work(&ts->recover);
+ if (n == HYN_PALM) {
+  /* Stock maps F11 in userspace. Generic.kl maps KEY_SLEEP directly;
+   * unlike POWER it cannot wake the display on a repeated palm report. */
+  hyn_release(ts);
+  input_report_key(ts->input, KEY_SLEEP, 1);
+  input_sync(ts->input);
+  input_report_key(ts->input, KEY_SLEEP, 0);
+  input_sync(ts->input);
+  goto out;
+ }
  for (i = 0; i < n; i++) {
   u16 x = p[i].x, y = p[i].y;
   u8 pressure = p[i].pressure;
@@ -126,6 +136,7 @@ static int hyn_probe(struct i2c_client *client)
  if (!ts->input) return -ENOMEM;
  ts->input->name = "hyn_ts";
  ts->input->id.bustype = BUS_I2C;
+ input_set_capability(ts->input, EV_KEY, KEY_SLEEP);
  input_set_abs_params(ts->input, ABS_MT_POSITION_X, 0, ts->xmax, 0, 0);
  input_set_abs_params(ts->input, ABS_MT_POSITION_Y, 0, ts->ymax, 0, 0);
  input_set_abs_params(ts->input, ABS_MT_PRESSURE, 0, 255, 0, 0);

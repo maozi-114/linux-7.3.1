@@ -56,7 +56,8 @@ int cst92xx_report(struct hyn_ts_data *ts, struct hyn_point *points)
    ret = hyn_wr_reg(ts, 0xd007, 2, buf + 7, extra);
    if (ret) continue;
   }
-  /* Gesture/key payload is consumed but never exposed as debug commands. */
+  /* CST92xx V2.23: bit 7 selects the dedicated palm report (IDX_F11). */
+  if (buf[4] & BIT(7)) { ret = HYN_PALM; break; }
   if ((buf[4] >> 4) || (!n && keys)) { ret = -ENOMSG; break; }
   seen = 0;
   for (i = 0; i < n; i++) {
