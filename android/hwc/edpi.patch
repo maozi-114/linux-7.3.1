@@ -60,6 +60,14 @@ diff --git a/userspace/drm-hwc-port/candidate/compositor/drmdisplaycompositor.cp
 +    retired_targets_[0] = std::move(active_composition_);
 +  }
    active_composition_.swap(composition);
+@@ -623,3 +660,6 @@
+   flatten_countdown_ = FLATTEN_COUNTDOWN_INIT;
+-  vsync_worker_.VSyncControl(!writeback);
++  // A client target is already flat. This private worker is unrelated to
++  // SurfaceFlinger's display vsync and must not spin on a missing connector.
++  vsync_worker_.VSyncControl(!writeback && active_composition_->layers().size() > 1 &&
++                             resource_manager_->AvailableWritebackConnector(display_));
+   return 0;
 diff --git a/userspace/drm-hwc-port/candidate/include/drmdisplaycompositor.h b/userspace/drm-hwc-port/candidate/include/drmdisplaycompositor.h
 --- a/userspace/drm-hwc-port/candidate/include/drmdisplaycompositor.h
 +++ b/userspace/drm-hwc-port/candidate/include/drmdisplaycompositor.h
