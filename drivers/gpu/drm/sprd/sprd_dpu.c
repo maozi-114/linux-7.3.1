@@ -848,7 +848,22 @@ static int sprd_crtc_page_flip(struct drm_crtc *crtc,
 		goto out;
 	drm_atomic_set_fb_for_plane(ps, fb);
 	state->allow_modeset = false;
-	ret = drm_atomic_commit(state);
+	/* The vendor composer uses eventless flips. Wait for the previous
+	 * EDPI readout before releasing its buffer, not for the new frame's
+	 * TE and DONE as well. The atomic tail still retires on DONE.
+	 */
+	if (crtc->state->commit) {
+		long done = wait_for_completion_interruptible_timeout(
+			&crtc->state->commit->flip_done, msecs_to_jiffies(500));
+
+		if (done <= 0) {
+			ret = done ? done : -ETIMEDOUT;
+			goto out;
+		}
+	}
+	ret = drm_atomic_nonblocking_commit(state);
+	if (!ret)
+		dev_info_once(crtc->dev->dev, "display: queued EDPI eventless flip\n");
 out:
 	drm_atomic_commit_put(state);
 	return ret;
