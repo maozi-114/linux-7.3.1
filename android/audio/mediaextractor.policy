@@ -1,0 +1,6 @@
+statfs64: 1
+statfs: 1
+# Android 12 libcutils ashmem_create_region with sys.use_memfd=true.
+memfd_create: arg1 == 3
+fcntl: arg1 == 1033 || arg1 == 1034
+ftruncate: 1
