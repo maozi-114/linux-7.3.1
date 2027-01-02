@@ -580,6 +580,13 @@ int sprdwl_cmd_send_recv(struct sprdwl_priv *priv,
 	} else {
 		wl_err("ctx_id %d [%s]rsp timeout, printk=%d\n",
 		       ctx_id, cmd2str(cmd_id), console_loglevel);
+		/* A statistics poll can expire behind scan events. Fail this
+		 * sample, not the shared Wi-Fi/Bluetooth firmware.
+		 */
+		if (cmd_id == WIFI_CMD_GET_STATION) {
+			sprdwl_cmd_unlock(cmd);
+			return ret;
+		}
 		if (cmd_id == WIFI_CMD_CLOSE) {
 			sprdwl_atcmd_assert(priv, ctx_id, cmd_id, CMD_RSP_TIMEOUT_ERROR);
 			sprdwl_cmd_unlock(cmd);

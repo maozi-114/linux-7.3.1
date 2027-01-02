@@ -1,0 +1,4 @@
+on early-init
+    # Keep early boot diagnostics and the full printk ring. Avoid synchronous
+    # UART output in runtime IRQ, wireless and GPU paths.
+    write /sys/module/printk/parameters/ignore_loglevel N
