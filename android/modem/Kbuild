@@ -1,3 +1,4 @@
+ccflags-y += -DCONFIG_SPRD_SIPC_ZERO_COPY_SIPX -DCONFIG_SPRD_SIPC_SETH_RAWIP
 ccflags-y += -I$(src)/include -DCONFIG_SPRD_MAILBOX -DCONFIG_SPRD_SIPC
 cpdir := drivers/soc/sprd/modem
 obj-m += sprd_cproc73.o sprd_sipc73.o sprd_spipe73.o
@@ -5,3 +6,8 @@ sprd_cproc73-y := $(cpdir)/cproc/sprd_cproc.o
 sprd_sipc73-y := $(addprefix $(cpdir)/sipc/,sipc.o smsg.o smem.o sbuf.o)
 sprd_sipc73-y += mailbox.o
 sprd_spipe73-y := $(cpdir)/sipc/spipe.o
+sprd_sipc73-y += $(cpdir)/sipc/sblock.o
+obj-m += sprd_spool73.o sprd_sipx73.o sprd_seth73.o
+sprd_spool73-y := $(cpdir)/sipc/spool.o
+sprd_sipx73-y := $(cpdir)/sipc/sipx.o
+sprd_seth73-y := $(cpdir)/sipc/seth.o

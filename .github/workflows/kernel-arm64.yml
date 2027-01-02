@@ -3,6 +3,10 @@ run-name: UWS6152 · ${{ inputs.target || 'kernel' }} · ${{ inputs.source_ref |
 on:
   workflow_dispatch:
     inputs:
+      build_modem:
+        description: Include matching modem modules in a kernel build
+        type: boolean
+        default: false
       target:
         description: Build only the selected kernel, WCN modules, primary audio HAL or DRM composer
         required: false
@@ -127,6 +131,8 @@ jobs:
             gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-53270645146-1
             gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-53137038078-1
       - name: Build ACK watch kernel and matching GPU with restored output
+        env:
+          BUILD_MODEM: ${{ inputs.build_modem }}
         if: ${{ inputs.target == 'kernel' || !inputs.target }}
         run: bash ci/seq21-ion-final.sh
       - name: Build UWS6152 ${{ inputs.target }} modules against cached kernel
@@ -144,7 +150,7 @@ jobs:
           if [[ $MODULE_SET == wcn ]]; then
             cp android/wcn/{sprdwcn73,sprdbt_tty}.ko android/wcn/wlan/sprdwl_ng.ko dsh-out/
           else
-            cp android/modem/{sprd_cproc73,sprd_sipc73,sprd_spipe73}.ko dsh-out/
+            cp android/modem/{sprd_cproc73,sprd_sipc73,sprd_spipe73,sprd_spool73,sprd_sipx73,sprd_seth73}.ko dsh-out/
           fi
           cp "android/$MODULE_SET/Module.symvers" "dsh-out/$MODULE_SET.symvers"
           cd dsh-out

@@ -56,3 +56,9 @@ cp out/drivers/gpu/pvr/pvrsrvkm.ko dsh-out/pvrsrvkm.ko
 cp out/.config dsh-out/kernel.config
 cp board/uws6152-recovery.dtb dsh-out/board.dtb
 (cd dsh-out && sha256sum Image pvrsrvkm.ko Module.symvers kernel.config board.dtb > SHA256SUMS)
+if [[ ${BUILD_MODEM:-false} == true ]]; then
+ make -j4 O=out ARCH=arm64 LLVM=1 CC='ccache clang' M="$PWD/android/modem" modules 2>&1 | tee dsh-out/modem.log
+ cp android/modem/sprd_*73.ko dsh-out/
+ cp android/modem/Module.symvers dsh-out/modem.symvers
+ (cd dsh-out && sha256sum sprd_*73.ko >> SHA256SUMS)
+fi

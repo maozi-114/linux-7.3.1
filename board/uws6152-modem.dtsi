@@ -1,6 +1,93 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* UWS6152 shipping CP layout and SIPC channel assignments. */
 &{/} {
+	aliases {
+		seth0 = "/seth@0";
+		seth1 = "/seth@1";
+		seth2 = "/seth@2";
+		seth3 = "/seth@3";
+		seth4 = "/seth@4";
+		seth5 = "/seth@5";
+		seth6 = "/seth@6";
+		seth7 = "/seth@7";
+	};
+	sprd-spool {
+		compatible = "sprd,spool";
+		sprd,name = "slog_lte";
+		sprd,dst = < 0x05 >;
+		sprd,channel = < 0x05 >;
+		sprd,tx-blksize = < 0x00 >;
+		sprd,tx-blknum = < 0x00 >;
+		sprd,rx-blksize = < 0x10000 >;
+		sprd,rx-blknum = < 0x04 >;
+	};
+
+	sprd-sipx {
+		compatible = "sprd,sipx";
+		sprd,name = "sipx_lte";
+		sprd,dst = < 0x05 >;
+		sprd,dl-pool = < 0x200 >;
+		sprd,dl-ack-pool = < 0x40 >;
+		sprd,ul-pool = < 0x400 >;
+		sprd,ul-ack-pool = < 0x400 >;
+	};
+
+	seth@0 {
+		compatible = "sprd,seth";
+		sprd,dst = < 0x05 >;
+		sprd,channel = < 0x07 >;
+		sprd,blknum = < 0x100 >;
+	};
+
+	seth@1 {
+		compatible = "sprd,seth";
+		sprd,dst = < 0x05 >;
+		sprd,channel = < 0x08 >;
+		sprd,blknum = < 0x100 >;
+	};
+
+	seth@2 {
+		compatible = "sprd,seth";
+		sprd,dst = < 0x05 >;
+		sprd,channel = < 0x09 >;
+		sprd,blknum = < 0x100 >;
+	};
+
+	seth@3 {
+		compatible = "sprd,seth";
+		sprd,dst = < 0x05 >;
+		sprd,channel = < 0x12 >;
+		sprd,blknum = < 0x100 >;
+	};
+
+	seth@4 {
+		compatible = "sprd,seth";
+		sprd,dst = < 0x05 >;
+		sprd,channel = < 0x13 >;
+		sprd,blknum = < 0x100 >;
+	};
+
+	seth@5 {
+		compatible = "sprd,seth";
+		sprd,dst = < 0x05 >;
+		sprd,channel = < 0x14 >;
+		sprd,blknum = < 0x100 >;
+	};
+
+	seth@6 {
+		compatible = "sprd,seth";
+		sprd,dst = < 0x05 >;
+		sprd,channel = < 0x18 >;
+		sprd,blknum = < 0x100 >;
+	};
+
+	seth@7 {
+		compatible = "sprd,seth";
+		sprd,dst = < 0x05 >;
+		sprd,channel = < 0x19 >;
+		sprd,blknum = < 0x100 >;
+	};
+
 	scproc-pubcp {
 		compatible = "sprd,scproc_pubcp";
 		#address-cells = < 0x02 >;
