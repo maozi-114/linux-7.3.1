@@ -4,6 +4,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/dmaengine.h>
 #include <linux/dma/sprd-dma.h>
+#include <linux/hrtimer.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/of_reserved_mem.h>
@@ -26,6 +27,10 @@ struct sprd_pcm_dma_data {
 };
 
 struct sprd_pcm_dma_private {
+	struct hrtimer progress_timer;
+	ktime_t interval;
+	unsigned int period_bytes, buffer_bytes, last_period;
+	bool poll_progress;
 	struct work_struct period_work;
 	struct snd_pcm_substream *substream;
 	struct sprd_pcm_dma_params *params;
@@ -45,6 +50,34 @@ static const struct snd_pcm_hardware sprd_pcm_hardware = {
 	.periods_max = PAGE_SIZE / SPRD_PCM_DMA_LINKLIST_SIZE,
 	.buffer_bytes_max = 64 * 1024,
 };
+
+/* On UWS6152 the AGCP DMA cursor advances but SPI 180 remains silent.
+ * Sample the actual memory address, never synthesize frames from time.
+ * All channel teardown paths cancel this timer before releasing DMA.
+ */
+static enum hrtimer_restart sprd_pcm_progress(struct hrtimer *timer)
+{
+	struct sprd_pcm_dma_private *p = container_of(timer, struct sprd_pcm_dma_private,
+						     progress_timer);
+	struct sprd_pcm_dma_data *d = &p->data[0];
+	struct dma_tx_state state = {};
+	u32 pos, period;
+
+	if (dmaengine_tx_status(d->chan, d->cookie, &state) == DMA_IN_PROGRESS) {
+		pos = state.residue - p->substream->runtime->dma_addr;
+		if (pos == p->buffer_bytes)
+			pos = 0;
+		if (pos < p->buffer_bytes) {
+			period = pos / p->period_bytes;
+			if (period != p->last_period) {
+				p->last_period = period;
+				queue_work(system_highpri_wq, &p->period_work);
+			}
+		}
+	}
+	hrtimer_forward_now(timer, p->interval);
+	return HRTIMER_RESTART;
+}
 
 static void sprd_pcm_period_work(struct work_struct *work)
 {
@@ -103,6 +136,8 @@ static int sprd_pcm_open(struct snd_soc_component *component,
 	runtime->private_data = dma_private;
 	dma_private->substream = substream;
 	INIT_WORK(&dma_private->period_work, sprd_pcm_period_work);
+	hrtimer_setup(&dma_private->progress_timer, sprd_pcm_progress,
+		      CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 
 	return 0;
 
@@ -249,6 +284,14 @@ static int sprd_pcm_prepare(struct snd_soc_component *component,
 
 	if (!dma_params)
 		return 0;
+	hrtimer_cancel(&dma_private->progress_timer);
+	dma_private->poll_progress = dma_params->interleaved &&
+		!runtime->no_period_wakeup && runtime->periods > 1;
+	dma_private->period_bytes = period;
+	dma_private->buffer_bytes = snd_pcm_lib_buffer_bytes(substream);
+	dma_private->last_period = 0;
+	dma_private->interval = ns_to_ktime(div_u64((u64)runtime->period_size * NSEC_PER_SEC,
+						     runtime->rate * 2));
 	for (i = 0; i < channels; i++) {
 		struct sprd_pcm_dma_data *data = &dma_private->data[i];
 
@@ -328,7 +371,8 @@ static int sprd_pcm_prepare(struct snd_soc_component *component,
 			goto config_err;
 		}
 
-		if (!runtime->no_period_wakeup && (!dma_params->interleaved || !i)) {
+		if (!dma_private->poll_progress && !runtime->no_period_wakeup &&
+		    (!dma_params->interleaved || !i)) {
 			desc->callback = sprd_pcm_dma_complete;
 			desc->callback_param = dma_private;
 		}
@@ -356,6 +400,7 @@ static int sprd_pcm_hw_free(struct snd_soc_component *component,
 {
 	struct sprd_pcm_dma_private *p = substream->runtime->private_data;
 
+	hrtimer_cancel(&p->progress_timer);
 	sprd_pcm_release_dma_channel(substream);
 	cancel_work_sync(&p->period_work);
 
@@ -368,6 +413,10 @@ static int sprd_pcm_trigger(struct snd_soc_component *component,
 	struct sprd_pcm_dma_private *dma_private =
 		substream->runtime->private_data;
 	int ret = 0, i;
+
+	if (cmd == SNDRV_PCM_TRIGGER_STOP || cmd == SNDRV_PCM_TRIGGER_SUSPEND ||
+	    cmd == SNDRV_PCM_TRIGGER_PAUSE_PUSH)
+		hrtimer_cancel(&dma_private->progress_timer);
 
 	switch (cmd) {
 	case SNDRV_PCM_TRIGGER_START:
@@ -412,6 +461,9 @@ static int sprd_pcm_trigger(struct snd_soc_component *component,
 		ret = -EINVAL;
 	}
 
+	if (dma_private->poll_progress && (cmd == SNDRV_PCM_TRIGGER_START ||
+	    cmd == SNDRV_PCM_TRIGGER_RESUME || cmd == SNDRV_PCM_TRIGGER_PAUSE_RELEASE))
+		hrtimer_start(&dma_private->progress_timer, dma_private->interval, HRTIMER_MODE_REL);
 	return ret;
 }
 
