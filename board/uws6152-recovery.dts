@@ -236,6 +236,7 @@
 
 /include/ "uws6152-fgu.dtsi"
 /include/ "uws6152-wcn.dtsi"
+/include/ "uws6152-modem.dtsi"
 
 / {
 	audiocp_boot {

@@ -8049,7 +8049,8 @@ static int nl80211_put_sta_info_common(struct sk_buff *msg,
 {
 	struct nlattr *sinfoattr, *bss_param;
 
-	sinfoattr = nla_nest_start(msg, NL80211_ATTR_STA_INFO);
+	/* Android 12 wificond looks up this legacy container by its raw ID. */
+	sinfoattr = nla_nest_start_noflag(msg, NL80211_ATTR_STA_INFO);
 	if (!sinfoattr)
 		return -EMSGSIZE;
 

@@ -1,0 +1,159 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* UWS6152 shipping CP layout and SIPC channel assignments. */
+&{/} {
+	scproc-pubcp {
+		compatible = "sprd,scproc_pubcp";
+		#address-cells = < 0x02 >;
+		#size-cells = < 0x02 >;
+		ranges;
+
+		scproc@800000 {
+			sprd,name = "pmic";
+			syscons = < &pmic_aon_syscon 0xff 0x00 &emmc_ph_2 0xff 0x100000 &pmic_aon_syscon 0x8c 0x01 &pmic_aon_syscon 0xff 0x00 &pmic_aon_syscon 0xff 0x00 >;
+			syscon-names = "shutdown\0deepsleep\0corereset\0sysreset\0getstatus";
+			reg = < 0x00 0x800000 0x00 0x40000 >;
+			#address-cells = < 0x01 >;
+			#size-cells = < 0x01 >;
+			ranges = < 0x00 0x00 0x800000 0x3b000 0x3b000 0x00 0x83b000 0x5000 >;
+
+			pm-sys@0 {
+				cproc,name = "pm_sys";
+				reg = < 0x00 0x3b000 >;
+			};
+
+			cali_lib@3b000 {
+				cproc,name = "cali_lib";
+				reg = < 0x3b000 0x5000 >;
+			};
+		};
+
+		scproc@4400 {
+			ranges = < 0x1280000 0x00 0x8a880000 0x1380000 0x11d0000 0x00 0x8a7d0000 0x800 0x11e0000 0x00 0x8a7e0000 0x20000 0x3120000 0x00 0x8c720000 0x100000 0x3220000 0x00 0x8c820000 0x120000 0x20000 0x00 0x89620000 0x440000 0x4a8000 0x00 0x89aa8000 0x750000 0x3e80000 0x00 0x8d480000 0x100000 >;
+			#size-cells = < 0x01 >;
+			#address-cells = < 0x01 >;
+			sprd,iram-data = < 0xee110f10 0xe3c00005 0xe3c00a01 0xf57ff04f 0xee010f10 0xf57ff06f 0xee110f30 0xe3800802 0xe3800801 0xe3c00902 0xee010f30 0xf57ff04f 0xe3a00000 0xee070f15 0xee0f0f15 0xee060f12 0xf57ff06f 0xe3a01102 0xee061f11 0xe3a0103d 0xee061f51 0xe3a01fc2 0xee061f91 0xe3a01001 0xee061f12 0xf57ff06f 0xee060f11 0xe3a0103d 0xee061f51 0xe3a01e31 0xee061f91 0xe3a01002 0xee061f12 0xf57ff06f 0xee060f11 0xe3a01017 0xee061f51 0xe3a01fc2 0xee061f91 0xee110f30 0xe3c0090e 0xee010f30 0xee110f10 0xe3800001 0xf57ff04f 0xee010f10 0xf57ff06f 0xe51ff004 0x8a880600 >;
+			sprd,iram-dsize = < 0x31 >;
+			sprd,decoup = "cproc-use-decoup";
+			sprd,name = "cptl";
+			syscons = < &emmc_ph_2 0x58 0x2000000 &emmc_ph_2 0xcc 0x40000 &pmic_aon_syscon 0x174 0x400 &emmc_ph_2 0xb0 0x02 &pmic_aon_syscon 0xff 0x00 >;
+			syscon-names = "shutdown\0deepsleep\0corereset\0sysreset\0getstatus";
+			reg = < 0x00 0x4400 0x00 0x1000 0x00 0x89600000 0x00 0x4180000 0x00 0x8c9dff2c 0x00 0x400 >;
+
+			cdsp@3e80000 {
+				cproc,name = "cdsp";
+				reg = < 0x3e80000 0x100000 >;
+			};
+
+			ldsp@4a8000 {
+				cproc,name = "ldsp";
+				reg = < 0x4a8000 0x750000 >;
+			};
+
+			gdsp@20000 {
+				cproc,name = "gdsp";
+				reg = < 0x20000 0x440000 >;
+			};
+
+			runnv@3220000 {
+				cproc,name = "runnv";
+				reg = < 0x3220000 0x120000 >;
+			};
+
+			fixnv@3120000 {
+				cproc,name = "fixnv";
+				reg = < 0x3120000 0x100000 >;
+			};
+
+			deltanv@11e0000 {
+				cproc,name = "deltanv";
+				reg = < 0x11e0000 0x20000 >;
+			};
+
+			cpcmdline@11d0000 {
+				cproc,name = "cpcmdline";
+				reg = < 0x11d0000 0x800 >;
+			};
+
+			modem@1280000 {
+				cproc,name = "modem";
+				reg = < 0x1280000 0x1380000 >;
+			};
+		};
+	};
+
+	sprd-sipc {
+		compatible = "sprd,sipc";
+
+		sipc@87800000 {
+			sprd,name = "sipc-lte";
+			mboxes = <&audcp_mbox 2>;
+			sprd,dst = < 0x05 0x02 >;
+			sprd,smem-info = < 0x87800000 0x87800000 0x400000 >;
+		};
+
+		sipc@d000 {
+			sprd,name = "sipc-pmsys";
+			mboxes = <&audcp_mbox 1>;
+			sprd,dst = < 0x06 0x01 0x06 >;
+			sprd,smem-info = < 0xdc00 0x2000bc00 0x2000 >;
+		};
+	};
+
+	sprd-spipe {
+		compatible = "sprd,spipe";
+
+		spipe@0 {
+			sprd,name = "spipe_pm";
+			sprd,dst = < 0x06 >;
+			sprd,channel = < 0x04 >;
+			sprd,ringnr = < 0x02 >;
+			sprd,size-rxbuf = < 0xb00 >;
+			sprd,size-txbuf = < 0x180 >;
+		};
+
+		spipe@1 {
+			sprd,name = "slog_pm";
+			sprd,dst = < 0x06 >;
+			sprd,channel = < 0x05 >;
+			sprd,ringnr = < 0x01 >;
+			sprd,size-rxbuf = < 0x5c0 >;
+			sprd,size-txbuf = < 0x20 >;
+		};
+
+		spipe@2 {
+			sprd,name = "sctl_pm";
+			sprd,dst = < 0x06 >;
+			sprd,channel = < 0x06 >;
+			sprd,ringnr = < 0x01 >;
+			sprd,size-rxbuf = < 0x40 >;
+			sprd,size-txbuf = < 0x20 >;
+		};
+
+		spipe@3 {
+			sprd,name = "spipe_lte";
+			sprd,dst = < 0x05 >;
+			sprd,channel = < 0x04 >;
+			sprd,ringnr = < 0x0f >;
+			sprd,size-rxbuf = < 0x1000 >;
+			sprd,size-txbuf = < 0x1000 >;
+		};
+
+		spipe@4 {
+			sprd,name = "sdiag_lte";
+			sprd,dst = < 0x05 >;
+			sprd,channel = < 0x15 >;
+			sprd,ringnr = < 0x01 >;
+			sprd,size-rxbuf = < 0x40000 >;
+			sprd,size-txbuf = < 0x8000 >;
+		};
+
+		spipe@5 {
+			sprd,name = "stty_lte";
+			sprd,dst = < 0x05 >;
+			sprd,channel = < 0x06 >;
+			sprd,ringnr = < 0x20 >;
+			sprd,size-rxbuf = < 0x800 >;
+			sprd,size-txbuf = < 0x800 >;
+		};
+	};
+};

@@ -54,7 +54,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "sysconfig.h"
 #include "sysinfo.h"
 #include "sprd_init.h"
-#define SYS_RGX_ACTIVE_POWER_LATENCY_MS 15 /* Original Sharkl5 value. */
+/* Keep the GPU awake across two 60 Hz frame intervals, including jitter. */
+#define SYS_RGX_ACTIVE_POWER_LATENCY_MS 40
 
 struct ums312_power_reg {
  struct regmap *map;

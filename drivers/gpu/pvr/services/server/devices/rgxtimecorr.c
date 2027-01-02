@@ -46,6 +46,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 #include "rgxfwutils.h"
 #include "htbserver.h"
 #include "pvrsrv_apphint.h"
+#include <linux/printk.h>
 
 /******************************************************************************
  *
@@ -498,6 +499,11 @@ static void _RGXGPUFreqCalibrationCalculate(PVRSRV_DEVICE_NODE *psDeviceNode,
 	ui32PrevCoreClockSpeed = psTrackingData->ui32EstCoreClockSpeed;
 	psTrackingData->ui32EstCoreClockSpeed = ui32EstCoreClockSpeed;
 	psTrackingData->ui32CalibrationCount++;
+	if (psTrackingData->ui32CalibrationCount <= 3 ||
+	    !(psTrackingData->ui32CalibrationCount % 256))
+		pr_info_ratelimited("UWS6152 GPU timer: measured %u kHz, requested %u kHz\n",
+			ui32EstCoreClockSpeed / 1000,
+			_RGXGetSystemLayerGPUClockSpeed(psDeviceNode) / 1000);
 
 	i32Diff = (IMG_INT32) (ui32EstCoreClockSpeed - ui32PrevCoreClockSpeed);
 
