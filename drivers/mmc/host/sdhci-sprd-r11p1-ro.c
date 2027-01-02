@@ -3,7 +3,7 @@
  * Copyright (C) 2018 Spreadtrum, Inc.
  * Original author: Chunyan Zhang <chunyan.zhang@unisoc.com>
  * ADMA32 transfer; DT selects diagnostic RO or normal MMC RW.
- * No tuning or supply/pin reprogramming.
+ * Software CMD21 tuning; preserve shipping supply and pin settings.
  */
 #include <linux/delay.h>
 #include <linux/dma-mapping.h>
@@ -32,7 +32,7 @@
 struct r11p1_host {
 	struct clk *mux, *source, *enable;
 	unsigned long base_rate;
-	u32 hs_delay, ddr_delay;
+	u32 hs_delay, ddr_delay, hs200_delay, hs400_delay;
 	/* Metadata only: never log FIFO words or user block contents. */
 	u32 ext_csd_words, ext_csd_irqs, ext_csd_ready;
 	unsigned int ext_csd_logs;
@@ -150,6 +150,34 @@ static unsigned int r11p1_timeout(struct sdhci_host *host)
 {
 	return 1U << 31;
 }
+#define R11_DLL_CFG 0x200
+#define R11_DLL_DELAY 0x204
+#define R11_DLL_STS 0x210
+#define R11_DLL_ENABLE BIT(21)
+#define R11_DLL_LOCK BIT(18)
+#define R11_DLL_CPST GENMASK(27, 24)
+
+static void r11p1_dll(struct sdhci_host *host)
+{
+	u32 cfg = sdhci_readl(host, R11_DLL_CFG), status;
+
+	/* R11P1 half-period search, matching the SharkL5 4.14 controller. */
+	cfg &= ~(R11_DLL_ENABLE | R11_DLL_CPST | BIT(18) | BIT(16));
+	sdhci_writel(host, cfg, R11_DLL_CFG);
+	usleep_range(1000, 1250);
+	cfg |= GENMASK(31, 30) | R11_DLL_CPST | BIT(18) | BIT(16) | 0xc23;
+	sdhci_writel(host, cfg, R11_DLL_CFG);
+	usleep_range(1000, 1250);
+	sdhci_writel(host, cfg | R11_DLL_ENABLE, R11_DLL_CFG);
+	usleep_range(1000, 1250);
+	if (read_poll_timeout(sdhci_readl, status, status & R11_DLL_LOCK,
+			      2000, USEC_PER_SEC, false, host, R11_DLL_STS)) {
+		dev_err(mmc_dev(host->mmc), "R11P1 DLL lock timeout: %08x\n", status);
+		sdhci_writew(host, 0, SDHCI_CLOCK_CONTROL);
+		host->mmc->actual_clock = 0;
+	}
+}
+
 static void r11p1_clock(struct sdhci_host *host, unsigned int clock)
 {
 	struct r11p1_host *p = TO_SPRD_HOST(host);
@@ -170,6 +198,8 @@ static void r11p1_clock(struct sdhci_host *host, unsigned int clock)
 	_sdhci_sprd_set_clock(host, clock);
 	div = sdhci_sprd_calc_div(p->base_rate, clock);
 	host->mmc->actual_clock = p->base_rate / (div ? 4 * div : 2);
+	if (clock > 52000000 && clock != host->clock)
+		r11p1_dll(host);
 }
 static unsigned int r11p1_max_clock(struct sdhci_host *host)
 {
@@ -222,14 +252,66 @@ static void r11p1_signaling(struct sdhci_host *host, unsigned int timing)
 	} else if (timing == MMC_TIMING_MMC_DDR52) {
 		ctrl |= SDHCI_CTRL_UHS_DDR50;
 		delay = p->ddr_delay;
+	} else if (timing == MMC_TIMING_MMC_HS200) {
+		ctrl |= 5;
+		delay = p->hs200_delay;
+	} else if (timing == MMC_TIMING_MMC_HS400) {
+		ctrl |= 6;
+		delay = p->hs400_delay;
 	}
 	sdhci_writew(host, ctrl, SDHCI_HOST_CONTROL2);
 	if (p->normal_rw) {
-		sdhci_writel(host, delay, 0x204);
+		sdhci_writel(host, delay, R11_DLL_DELAY);
 		if (host->timing != timing)
 			dev_info(mmc_dev(host->mmc), "R11P1 timing=%u clock=%u delay=%08x\n",
 				 timing, host->mmc->actual_clock, delay);
 	}
+}
+
+static int r11p1_tune(struct sdhci_host *host, u32 opcode)
+{
+	struct r11p1_host *p = TO_SPRD_HOST(host);
+	bool hs400 = host->flags & SDHCI_HS400_TUNING;
+	u32 mask = hs400 ? GENMASK(15, 8) : GENMASK(23, 8);
+	u32 cfg = sdhci_readl(host, R11_DLL_CFG);
+	u32 status = sdhci_readl(host, R11_DLL_STS);
+	u32 base = p->hs200_delay & ~mask;
+	unsigned int period = (status & 0xff) * 2;
+	unsigned int i, run = 0, best = 0, end = 0, phase;
+	bool pass[256];
+	int ret = -EIO;
+
+	if (!(status & R11_DLL_LOCK) || !period || period > ARRAY_SIZE(pass))
+		return -EIO;
+	sdhci_reset(host, SDHCI_RESET_CMD | SDHCI_RESET_DATA);
+	sdhci_writel(host, cfg & ~R11_DLL_CPST, R11_DLL_CFG);
+	for (i = 0; i < period; i++) {
+		sdhci_writel(host, base | ((i * 0x10100) & mask), R11_DLL_DELAY);
+		pass[i] = !mmc_send_tuning(host->mmc, opcode, NULL);
+	}
+	/* Include windows spanning the phase wrap without issuing more reads. */
+	for (i = 0; i < 2 * period; i++) {
+		run = pass[i % period] ? min(run + 1, period) : 0;
+		if (run > best) {
+			best = run;
+			end = i;
+		}
+	}
+	sdhci_writel(host, cfg, R11_DLL_CFG);
+	if (best) {
+		phase = ((end - best / 2) % period) * 256 / period;
+		sdhci_writel(host, base | ((phase * 0x10100) & mask), R11_DLL_DELAY);
+		ret = mmc_send_tuning(host->mmc, opcode, NULL);
+		if (!ret) {
+			p->hs200_delay = sdhci_readl(host, R11_DLL_DELAY);
+			if (hs400)
+				p->hs400_delay = (p->hs400_delay & ~mask) | (phase << 8);
+		}
+	}
+	sdhci_writel(host, p->hs200_delay, R11_DLL_DELAY);
+	dev_info(mmc_dev(host->mmc), "R11P1 CMD21 window=%u/%u hs400=%u delay=%08x ret=%d\n",
+		 best, period, hs400, p->hs200_delay, ret);
+	return ret;
 }
 
 static u32 r11p1_delay(struct device *dev, const char *prop)
@@ -399,6 +481,7 @@ static const struct sdhci_ops r11p1_ops = {
 	.set_bus_width = r11p1_bus_width,
 	.reset = sdhci_reset,
 	.set_uhs_signaling = r11p1_signaling,
+	.platform_execute_tuning = r11p1_tune,
 	.get_ro = r11p1_ro,
 	.get_max_timeout_count = r11p1_timeout,
 };
@@ -415,7 +498,7 @@ static const struct sdhci_pltfm_data r11p1_data = {
 	 * so reliable/data-tag flags reach the card without changing the count.
 	 */
 	SDHCI_QUIRK2_ACMD23_BROKEN | SDHCI_QUIRK2_USE_32BIT_BLK_CNT |
-	SDHCI_QUIRK2_PRESET_VALUE_BROKEN | SDHCI_QUIRK2_BROKEN_HS200,
+	SDHCI_QUIRK2_PRESET_VALUE_BROKEN,
 };
 static int r11p1_probe(struct platform_device *pdev)
 {
@@ -478,11 +561,14 @@ static int r11p1_probe(struct platform_device *pdev)
 		host->quirks &= ~SDHCI_QUIRK_FORCE_1_BIT_DATA;
 		p->hs_delay = r11p1_delay(dev, "sprd,mmchs-dly");
 		p->ddr_delay = r11p1_delay(dev, "sprd,ddr52-dly");
+		p->hs200_delay = r11p1_delay(dev, "sprd,hs200-dly");
+		p->hs400_delay = r11p1_delay(dev, "sprd,hs400-dly");
 	} else {
 		host->mmc->caps = MMC_CAP_NONREMOVABLE;
+		host->mmc->caps2 = 0;
 		host->mmc->f_max = 25000000;
 	}
-	host->mmc->caps2 = MMC_CAP2_NO_SD | MMC_CAP2_NO_SDIO | MMC_CAP2_BOOTPART_NOACC;
+	host->mmc->caps2 |= MMC_CAP2_NO_SD | MMC_CAP2_NO_SDIO | MMC_CAP2_BOOTPART_NOACC;
 	host->mmc->f_max = min_t(unsigned long, host->mmc->f_max, p->base_rate / 2);
 	host->mmc->ocr_avail = MMC_VDD_29_30 | MMC_VDD_30_31;
 	host->mmc_host_ops.request = r11p1_request;
