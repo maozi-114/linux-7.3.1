@@ -70,6 +70,7 @@ static irqreturn_t hyn_irq(int irq, void *data)
  cancel_delayed_work(&ts->recover);
  for (i = 0; i < n; i++) {
   u16 x = p[i].x, y = p[i].y;
+  u8 pressure = p[i].pressure;
   input_mt_slot(ts->input, p[i].id);
   input_mt_report_slot_state(ts->input, MT_TOOL_FINGER, p[i].down);
   if (!p[i].down) continue;
@@ -78,8 +79,12 @@ static irqreturn_t hyn_irq(int irq, void *data)
   if (ts->reverse_y) y = ts->ymax - y;
   input_report_abs(ts->input, ABS_MT_POSITION_X, x);
   input_report_abs(ts->input, ABS_MT_POSITION_Y, y);
-  input_report_abs(ts->input, ABS_MT_PRESSURE, p[i].pressure);
-  input_report_abs(ts->input, ABS_MT_TOUCH_MAJOR, p[i].pressure);
+  /* CST9217 can wrap to zero during a drag. Match the vendor's
+   * contact-only pressure correction and independent size scale. */
+  if (pressure < 10) pressure += 10 + (x & 3);
+  input_report_abs(ts->input, ABS_MT_PRESSURE, pressure);
+  input_report_abs(ts->input, ABS_MT_TOUCH_MAJOR, pressure >> 3);
+  input_report_abs(ts->input, ABS_MT_WIDTH_MAJOR, pressure >> 3);
  }
  input_mt_sync_frame(ts->input);
  input_sync(ts->input);
@@ -123,8 +128,9 @@ static int hyn_probe(struct i2c_client *client)
  ts->input->id.bustype = BUS_I2C;
  input_set_abs_params(ts->input, ABS_MT_POSITION_X, 0, ts->xmax, 0, 0);
  input_set_abs_params(ts->input, ABS_MT_POSITION_Y, 0, ts->ymax, 0, 0);
- input_set_abs_params(ts->input, ABS_MT_PRESSURE, 0, 127, 0, 0);
- input_set_abs_params(ts->input, ABS_MT_TOUCH_MAJOR, 0, 127, 0, 0);
+ input_set_abs_params(ts->input, ABS_MT_PRESSURE, 0, 255, 0, 0);
+ input_set_abs_params(ts->input, ABS_MT_TOUCH_MAJOR, 0, 255, 0, 0);
+ input_set_abs_params(ts->input, ABS_MT_WIDTH_MAJOR, 0, 200, 0, 0);
  ret = input_mt_init_slots(ts->input, HYN_SLOTS, INPUT_MT_DIRECT | INPUT_MT_DROP_UNUSED);
  if (ret) return ret;
  ret = input_register_device(ts->input);
