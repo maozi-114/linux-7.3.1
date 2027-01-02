@@ -11,6 +11,7 @@ on:
         options:
           - kernel
           - wcn
+          - modem
           - audio
           - hwc
       source_ref:
@@ -79,11 +80,11 @@ jobs:
             android/audio
             ci
       - uses: actions/checkout@v4
-        if: ${{ inputs.target == 'wcn' }}
+        if: ${{ inputs.target == 'wcn' || inputs.target == 'modem' }}
         with:
           ref: ${{ inputs.source_ref || github.ref }}
           sparse-checkout: |
-            android/wcn
+            android/${{ inputs.target }}
             arch/arm64
             include
             scripts
@@ -92,7 +93,7 @@ jobs:
         if: ${{ inputs.target == 'kernel' || !inputs.target }}
         run: sudo apt-get update -qq && sudo apt-get install -y clang lld llvm make flex bison bc libssl-dev libelf-dev ccache ripgrep device-tree-compiler
       - name: Install only missing external module tools
-        if: ${{ inputs.target == 'wcn' }}
+        if: ${{ inputs.target == 'wcn' || inputs.target == 'modem' }}
         run: |
           missing=()
           for pair in clang:clang ld.lld:lld llvm-readelf:llvm make:make ccache:ccache; do
@@ -120,7 +121,7 @@ jobs:
         id: objects
         with:
           path: out
-          key: watch-incremental-v1-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ inputs.target == 'wcn' && '53278887346-1' || format('{0}-{1}', github.run_id, github.run_attempt) }}
+          key: watch-incremental-v1-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ (inputs.target == 'wcn' || inputs.target == 'modem') && '53287080484-1' || format('{0}-{1}', github.run_id, github.run_attempt) }}
           restore-keys: |
             watch-incremental-v1-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-
             gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-53270645146-1
@@ -128,8 +129,10 @@ jobs:
       - name: Build ACK watch kernel and matching GPU with restored output
         if: ${{ inputs.target == 'kernel' || !inputs.target }}
         run: bash ci/seq21-ion-final.sh
-      - name: Build UWS6152 wireless modules against cached kernel
-        if: ${{ inputs.target == 'wcn' }}
+      - name: Build UWS6152 ${{ inputs.target }} modules against cached kernel
+        if: ${{ inputs.target == 'wcn' || inputs.target == 'modem' }}
+        env:
+          MODULE_SET: ${{ inputs.target }}
         run: |
           mkdir -p dsh-out
           set -o pipefail
@@ -137,9 +140,13 @@ jobs:
           echo '4da3d6f34d4f19acdd482e112716a55594b615e310a3c394ba2e5de00d70779f  out/Module.symvers' | sha256sum -c -
           grep -Fx CONFIG_CFG80211=y out/.config
           cp out/Module.symvers dsh-out/
-          make -j4 O=out ARCH=arm64 LLVM=1 CC='ccache clang' M="$PWD/android/wcn" modules 2>&1 | tee dsh-out/wcn.log
-          cp android/wcn/{sprdwcn73,sprdbt_tty}.ko android/wcn/wlan/sprdwl_ng.ko dsh-out/
-          cp android/wcn/Module.symvers dsh-out/wcn.symvers
+          make -j4 O=out ARCH=arm64 LLVM=1 CC='ccache clang' M="$PWD/android/$MODULE_SET" modules 2>&1 | tee "dsh-out/$MODULE_SET.log"
+          if [[ $MODULE_SET == wcn ]]; then
+            cp android/wcn/{sprdwcn73,sprdbt_tty}.ko android/wcn/wlan/sprdwl_ng.ko dsh-out/
+          else
+            cp android/modem/{sprd_cproc73,sprd_sipc73,sprd_spipe73}.ko dsh-out/
+          fi
+          cp "android/$MODULE_SET/Module.symvers" "dsh-out/$MODULE_SET.symvers"
           cd dsh-out
           sha256sum *.ko > SHA256SUMS
           llvm-readelf -p .modinfo *.ko > modinfo.txt
@@ -155,18 +162,18 @@ jobs:
           mkdir -p audio-out
           bash ci/build-audio-hal.sh 2>&1 | tee audio-out/build.log
       - uses: actions/cache/save@v4
-        if: ${{ !cancelled() && inputs.target != 'wcn' && steps.ccache.outcome == 'success' }}
+        if: ${{ !cancelled() && inputs.target == 'kernel' && steps.ccache.outcome == 'success' }}
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.ccache.outputs.cache-primary-key }}
       - uses: actions/cache/save@v4
-        if: ${{ success() && inputs.target != 'wcn' && steps.objects.outcome == 'success' }}
+        if: ${{ success() && inputs.target == 'kernel' && steps.objects.outcome == 'success' }}
         with:
           path: out
           key: ${{ steps.objects.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: ${{ inputs.target == 'audio' && 'audio-primary' || inputs.target == 'wcn' && 'wcn-modules' || 'gpu-final-image' }}-${{ github.sha }}-${{ github.run_attempt }}
+          name: ${{ inputs.target == 'audio' && 'audio-primary' || inputs.target == 'wcn' && 'wcn-modules' || inputs.target == 'modem' && 'modem-modules' || 'gpu-final-image' }}-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ inputs.target == 'audio' && 'audio-out/' || 'dsh-out/' }}
           retention-days: 7

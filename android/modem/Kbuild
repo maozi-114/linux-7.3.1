@@ -1,0 +1,7 @@
+ccflags-y += -I$(src)/include -DCONFIG_SPRD_MAILBOX -DCONFIG_SPRD_SIPC
+cpdir := drivers/soc/sprd/modem
+obj-m += sprd_cproc73.o sprd_sipc73.o sprd_spipe73.o
+sprd_cproc73-y := $(cpdir)/cproc/sprd_cproc.o
+sprd_sipc73-y := $(addprefix $(cpdir)/sipc/,sipc.o smsg.o smem.o sbuf.o)
+sprd_sipc73-y += mailbox.o
+sprd_spipe73-y := $(cpdir)/sipc/spipe.o

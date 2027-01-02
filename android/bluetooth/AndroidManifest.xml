@@ -1,0 +1,7 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.uws6152.overlay.bluetooth">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="31" />
+    <overlay android:targetPackage="com.android.bluetooth"
+        android:isStatic="true" android:priority="90" />
+    <application android:hasCode="false" />
+</manifest>
