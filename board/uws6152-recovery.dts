@@ -282,7 +282,8 @@
 			compatible = "sprd,sharkl5-vbc";
 			reg = <0 0x33480000 0 0x1000>;
 			sprd,vbc-phy-offset = <0x32000000>;
-			clocks = <&aud_gate 8>, <&aud_gate 9>, <&aud_gate 15>;
+			clocks = <&aud_gate 8>, <&aud_gate 9>, <&aud_gate 15>,
+				 <&aud_gate 0>, <&aud_gate 1>;
 			#sound-dai-cells = <0>;
 		};
 
