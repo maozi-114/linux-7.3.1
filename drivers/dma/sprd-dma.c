@@ -604,8 +604,9 @@ static irqreturn_t dma_irq_handle(int irq, void *dev_id)
 
 		sdesc = schan->cur_desc;
 		if (!sdesc) {
+			sprd_dma_clear_int(schan);
 			spin_unlock(&schan->vc.lock);
-			return IRQ_HANDLED;
+			continue;
 		}
 
 		int_type = sprd_dma_get_int_type(schan);
@@ -647,11 +648,11 @@ static void sprd_dma_free_chan_resources(struct dma_chan *chan)
 		cur_vd = &schan->cur_desc->vd;
 
 	sprd_dma_stop(schan);
+	if (cur_vd)
+		vchan_terminate_vdesc(cur_vd);
 	spin_unlock_irqrestore(&schan->vc.lock, flags);
 
-	if (cur_vd)
-		sprd_dma_free_desc(cur_vd);
-
+	vchan_synchronize(&schan->vc);
 	vchan_free_chan_resources(&schan->vc);
 	pm_runtime_put(chan->device->dev);
 }
@@ -1089,14 +1090,24 @@ static int sprd_dma_terminate_all(struct dma_chan *chan)
 
 	sprd_dma_stop(schan);
 
-	vchan_get_all_descriptors(&schan->vc, &head);
-	spin_unlock_irqrestore(&schan->vc.lock, flags);
-
+	/* A second terminate before synchronize must not free a descriptor
+	 * whose cyclic callback is already running on another CPU.
+	 */
+	list_splice_tail_init(&schan->vc.desc_allocated, &head);
+	list_splice_tail_init(&schan->vc.desc_submitted, &head);
+	list_splice_tail_init(&schan->vc.desc_issued, &head);
+	list_splice_tail_init(&schan->vc.desc_completed, &head);
 	if (cur_vd)
-		sprd_dma_free_desc(cur_vd);
+		vchan_terminate_vdesc(cur_vd);
+	spin_unlock_irqrestore(&schan->vc.lock, flags);
 
 	vchan_dma_desc_free_list(&schan->vc, &head);
 	return 0;
+}
+
+static void sprd_dma_synchronize(struct dma_chan *chan)
+{
+	vchan_synchronize(&to_sprd_dma_chan(chan)->vc);
 }
 
 static void sprd_dma_free_desc(struct virt_dma_desc *vd)
@@ -1197,6 +1208,7 @@ static int sprd_dma_probe(struct platform_device *pdev)
 	sdev->dma_dev.device_pause = sprd_dma_pause;
 	sdev->dma_dev.device_resume = sprd_dma_resume;
 	sdev->dma_dev.device_terminate_all = sprd_dma_terminate_all;
+	sdev->dma_dev.device_synchronize = sprd_dma_synchronize;
 
 	for (i = 0; i < chn_count; i++) {
 		dma_chn = &sdev->channels[i];

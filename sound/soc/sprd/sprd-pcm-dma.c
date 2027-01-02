@@ -19,7 +19,6 @@
 
 struct sprd_pcm_dma_data {
 	struct dma_chan *chan;
-	struct dma_async_tx_descriptor *desc;
 	dma_cookie_t cookie;
 	dma_addr_t phys;
 	void *virt;
@@ -162,7 +161,7 @@ static void sprd_pcm_release_dma_channel(struct snd_pcm_substream *substream)
 		if (data->chan) {
 			dmaengine_terminate_sync(data->chan);
 			dma_release_channel(data->chan);
-			data->desc = NULL;
+			data->cookie = 0;
 			data->chan = NULL;
 		}
 	}
@@ -209,13 +208,8 @@ static int sprd_pcm_hw_params(struct snd_soc_component *component,
 	struct sprd_pcm_dma_private *dma_private = runtime->private_data;
 	struct snd_soc_pcm_runtime *rtd = snd_soc_substream_to_rtd(substream);
 	struct sprd_pcm_dma_params *dma_params;
-	size_t totsize = params_buffer_bytes(params);
-	size_t period = params_period_bytes(params);
 	int channels = params_channels(params);
-	int is_playback = substream->stream == SNDRV_PCM_STREAM_PLAYBACK;
-	struct scatterlist *sg;
-	unsigned long flags;
-	int ret, i, j, sg_num;
+	int ret;
 
 	dma_params = snd_soc_dai_get_dma_data(snd_soc_rtd_to_cpu(rtd, 0), substream);
 	if (!dma_params) {
@@ -232,19 +226,47 @@ static int sprd_pcm_hw_params(struct snd_soc_component *component,
 			return ret;
 	}
 
-	sg_num = totsize / period;
 	dma_private->dma_addr_offset = dma_params->interleaved ?
-		params_physical_width(params) / 8 : totsize / channels;
+		params_physical_width(params) / 8 : params_buffer_bytes(params) / channels;
+	return 0;
+}
+
+/* STOP consumes the submitted descriptor. ALSA may restart after an XRUN
+ * with PREPARE/START only, without another hw_params call.
+ */
+static int sprd_pcm_prepare(struct snd_soc_component *component,
+			    struct snd_pcm_substream *substream)
+{
+	struct snd_pcm_runtime *runtime = substream->runtime;
+	struct sprd_pcm_dma_private *dma_private = runtime->private_data;
+	struct sprd_pcm_dma_params *dma_params = dma_private->params;
+	int channels = runtime->channels;
+	size_t period = snd_pcm_lib_period_bytes(substream);
+	int is_playback = substream->stream == SNDRV_PCM_STREAM_PLAYBACK;
+	struct scatterlist *sg;
+	unsigned long flags;
+	int ret, i, j, sg_num = runtime->periods;
+
+	if (!dma_params)
+		return 0;
+	for (i = 0; i < channels; i++) {
+		struct sprd_pcm_dma_data *data = &dma_private->data[i];
+
+		if (data->cookie) {
+			dmaengine_terminate_sync(data->chan);
+			data->cookie = 0;
+		}
+		data->pre_pointer = 0;
+	}
 
 	sg = devm_kcalloc(component->dev, sg_num, sizeof(*sg), GFP_KERNEL);
-	if (!sg) {
-		ret = -ENOMEM;
-		goto sg_err;
-	}
+	if (!sg)
+		return -ENOMEM;
 
 	for (i = 0; i < channels; i++) {
 		struct sprd_pcm_dma_data *data = &dma_private->data[i];
 		struct dma_chan *chan = data->chan;
+		struct dma_async_tx_descriptor *desc;
 		struct dma_slave_config config = { };
 		struct sprd_dma_linklist link = { };
 		enum dma_transfer_direction dir;
@@ -297,19 +319,23 @@ static int sprd_pcm_hw_params(struct snd_soc_component *component,
 		 */
 		flags = SPRD_DMA_FLAGS(SPRD_DMA_CHN_MODE_NONE, SPRD_DMA_NO_TRG,
 				       SPRD_DMA_FRAG_REQ, SPRD_DMA_TRANS_INT);
-		data->desc = chan->device->device_prep_slave_sg(chan, sg,
+		desc = chan->device->device_prep_slave_sg(chan, sg,
 								sg_num, dir,
 								flags, &link);
-		if (!data->desc) {
+		if (!desc) {
 			dev_err(component->dev, "failed to prepare slave sg\n");
 			ret = -ENOMEM;
 			goto config_err;
 		}
 
 		if (!runtime->no_period_wakeup && (!dma_params->interleaved || !i)) {
-			data->desc->callback = sprd_pcm_dma_complete;
-			data->desc->callback_param = dma_private;
+			desc->callback = sprd_pcm_dma_complete;
+			desc->callback_param = dma_private;
 		}
+		data->cookie = dmaengine_submit(desc);
+		ret = dma_submit_error(data->cookie);
+		if (ret)
+			goto config_err;
 	}
 
 	devm_kfree(component->dev, sg);
@@ -318,8 +344,10 @@ static int sprd_pcm_hw_params(struct snd_soc_component *component,
 
 config_err:
 	devm_kfree(component->dev, sg);
-sg_err:
-	sprd_pcm_release_dma_channel(substream);
+	for (i = 0; i < channels; i++) {
+		dmaengine_terminate_sync(dma_private->data[i].chan);
+		dma_private->data[i].cookie = 0;
+	}
 	return ret;
 }
 
@@ -346,19 +374,8 @@ static int sprd_pcm_trigger(struct snd_soc_component *component,
 		for (i = 0; i < dma_private->hw_chan; i++) {
 			struct sprd_pcm_dma_data *data = &dma_private->data[i];
 
-			if (!data->desc)
-				continue;
-
-			data->cookie = dmaengine_submit(data->desc);
-			ret = dma_submit_error(data->cookie);
-			if (ret) {
-				dev_err(component->dev,
-					"failed to submit dma request: %d\n",
-					ret);
-				return ret;
-			}
-
-			dma_async_issue_pending(data->chan);
+			if (data->chan)
+				dma_async_issue_pending(data->chan);
 		}
 
 		break;
@@ -478,6 +495,7 @@ static const struct snd_soc_component_driver sprd_soc_component = {
 	.open		= sprd_pcm_open,
 	.close		= sprd_pcm_close,
 	.hw_params	= sprd_pcm_hw_params,
+	.prepare	= sprd_pcm_prepare,
 	.hw_free	= sprd_pcm_hw_free,
 	.trigger	= sprd_pcm_trigger,
 	.pointer	= sprd_pcm_pointer,
