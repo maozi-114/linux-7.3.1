@@ -54,6 +54,8 @@ static irqreturn_t hyn_irq(int irq, void *data)
  int n, i;
  mutex_lock(&ts->lock);
  n = cst92xx_report(ts, p);
+ /* A gesture or key-only packet carries no contact state. */
+ if (n == -ENOMSG) goto out;
  if (n < 0) {
   /* A missed sample is not a lift. Bound recovery if the lost frame
    * was the final release and the controller goes idle. */

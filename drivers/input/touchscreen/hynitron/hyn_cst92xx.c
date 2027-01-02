@@ -37,12 +37,13 @@ int cst92xx_init(struct hyn_ts_data *ts)
 
 int cst92xx_report(struct hyn_ts_data *ts, struct hyn_point *points)
 {
- u8 buf[HYN_FINGERS * 5 + 5] = {0};
+ /* Seven-byte header includes finger 0; allow an extra key record. */
+ u8 buf[7 + HYN_FINGERS * 5] = {0};
  unsigned int n, keys, extra, i, seen;
  int ret = -EIO, ack, retry;
  for (retry = 0; retry < 2; retry++) {
-  ret = hyn_wr_reg(ts, 0xd000, 2, NULL, 0);
-  if (ret) continue;
+  /* Wake is best effort. A sleeping chip may NACK the wake write. */
+  hyn_wr_reg(ts, 0xd000, 2, NULL, 0);
   usleep_range(200, 300);
   ret = hyn_wr_reg(ts, 0xd000, 2, buf, 7);
   if (ret) continue;
@@ -56,7 +57,7 @@ int cst92xx_report(struct hyn_ts_data *ts, struct hyn_point *points)
    if (ret) continue;
   }
   /* Gesture/key payload is consumed but never exposed as debug commands. */
-  if (buf[4] >> 4) { ret = -ENOMSG; break; }
+  if ((buf[4] >> 4) || (!n && keys)) { ret = -ENOMSG; break; }
   seen = 0;
   for (i = 0; i < n; i++) {
    u8 *p = buf + (i ? 7 + (i - 1) * 5 : 0);
