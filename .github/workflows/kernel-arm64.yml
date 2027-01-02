@@ -91,7 +91,7 @@ jobs:
         id: objects
         with:
           path: out
-          key: watch-incremental-v1-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: watch-incremental-v1-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ inputs.target == 'wcn' && '53278887346-1' || format('{0}-{1}', github.run_id, github.run_attempt) }}
           restore-keys: |
             watch-incremental-v1-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-
             gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-53270645146-1
@@ -103,7 +103,9 @@ jobs:
         if: ${{ inputs.target == 'wcn' }}
         run: |
           mkdir -p dsh-out
-          sha256sum -c out/.watch-config.sha256
+          set -o pipefail
+          echo '4e0cb5c766f08f46392db9b4c0a72ae38c34e1337c32373859d5659dea0c3f36  out/.config' | sha256sum -c -
+          echo '4da3d6f34d4f19acdd482e112716a55594b615e310a3c394ba2e5de00d70779f  out/Module.symvers' | sha256sum -c -
           grep -Fx CONFIG_CFG80211=y out/.config
           cp out/Module.symvers dsh-out/
           make -j4 O=out ARCH=arm64 LLVM=1 CC='ccache clang' M="$PWD/android/wcn" modules 2>&1 | tee dsh-out/wcn.log
