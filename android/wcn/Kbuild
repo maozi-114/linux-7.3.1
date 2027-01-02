@@ -1,0 +1,10 @@
+ccflags-y += -I$(src)/include -I$(src)/wcn/include -I$(src)/wcn/platform
+ccflags-y += -DCONFIG_UMW2652 -DCONFIG_SDIOHAL -DCONFIG_WCN_BOOT -DCONFIG_SC23XX
+obj-m += sprdwcn73.o
+sprdwcn73-y := wcn/wcn_bus.o wcn/sdio/sdiohal_main.o wcn/sdio/sdiohal_common.o wcn/sdio/sdiohal_if.o wcn/sdio/sdiohal_rx.o wcn/sdio/sdiohal_tx.o
+sprdwcn73-y += $(addprefix wcn/platform/,wcn_boot.o wcn_op.o wcn_ca_trusty.o mem_pd_mgr.o reset.o reset_test.o bufring.o wcn_txrx.o wcn_misc.o wcn_parn_parser.o wcn_log.o wcn_procfs.o loopcheck.o wcn_dump.o rdc_debug.o sysfs.o)
+ccflags-y += -DCONFIG_WCN_SLP
+sprdwcn73-y += wcn/sleep/sdio_int.o wcn/sleep/slp_mgr.o wcn/sleep/slp_sdio.o
+obj-m += sprdbt_tty.o
+obj-m += wlan/
+sprdbt_tty-y := bt/tty.o bt/lpm.o bt/rfkill.o bt/dump.o bt/alignment/sitm.o

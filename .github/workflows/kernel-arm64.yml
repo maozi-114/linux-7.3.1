@@ -9,6 +9,7 @@ on:
         default: kernel
         options:
           - kernel
+          - wcn
           - audio
           - hwc
       source_ref:
@@ -96,8 +97,21 @@ jobs:
             gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-53270645146-1
             gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-53137038078-1
       - name: Build ACK watch kernel and matching GPU with restored output
-        if: ${{ inputs.target != 'audio' }}
+        if: ${{ inputs.target == 'kernel' || !inputs.target }}
         run: bash ci/seq21-ion-final.sh
+      - name: Build UWS6152 wireless modules against cached kernel
+        if: ${{ inputs.target == 'wcn' }}
+        run: |
+          mkdir -p dsh-out
+          sha256sum -c out/.watch-config.sha256
+          grep -Fx CONFIG_CFG80211=y out/.config
+          cp out/Module.symvers dsh-out/
+          make -j4 O=out ARCH=arm64 LLVM=1 CC='ccache clang' M="$PWD/android/wcn" modules 2>&1 | tee dsh-out/wcn.log
+          cp android/wcn/{sprdwcn73,sprdbt_tty}.ko android/wcn/wlan/sprdwl_ng.ko dsh-out/
+          cp android/wcn/Module.symvers dsh-out/wcn.symvers
+          cd dsh-out
+          sha256sum *.ko > SHA256SUMS
+          llvm-readelf -p .modinfo *.ko > modinfo.txt
       - uses: actions/cache@v4
         if: ${{ inputs.target == 'audio' }}
         with:
@@ -115,7 +129,7 @@ jobs:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.ccache.outputs.cache-primary-key }}
       - uses: actions/cache/save@v4
-        if: ${{ success() && steps.objects.outcome == 'success' }}
+        if: ${{ success() && inputs.target != 'wcn' && steps.objects.outcome == 'success' }}
         with:
           path: out
           key: ${{ steps.objects.outputs.cache-primary-key }}
