@@ -30,6 +30,7 @@ struct watch_stream {
     audio_devices_t devices;
     bool input;
     uint64_t frames;
+    uint64_t render_base;
 };
 
 static uint32_t sample_rate(const struct audio_stream *api)
@@ -145,7 +146,9 @@ static int ensure_pcm(struct watch_stream *stream)
         stream->pcm = NULL;
         return -ENODEV;
     }
-    stream->frames = 0;
+    /* Presentation and capture positions span standby. Only the legacy
+     * render position starts again at the first write after standby. */
+    stream->render_base = stream->frames;
     return 0;
 }
 
@@ -189,8 +192,8 @@ static int output_volume(struct audio_stream_out *api, float left, float right)
     return -ENOSYS; /* AudioFlinger applies software gain. */
 }
 
-static int output_position(const struct audio_stream_out *api, uint64_t *frames,
-                            struct timespec *timestamp)
+static int playback_position(const struct audio_stream_out *api, uint64_t *frames,
+                             struct timespec *timestamp, bool since_standby)
 {
     struct watch_stream *stream = (struct watch_stream *)api;
     unsigned int available;
@@ -199,17 +202,25 @@ static int output_position(const struct audio_stream_out *api, uint64_t *frames,
     if (!result) {
         const unsigned int size = pcm_get_buffer_size(stream->pcm);
         const unsigned int queued = available < size ? size - available : 0;
-        *frames = stream->frames > queued ? stream->frames - queued : 0;
+        const uint64_t written = stream->frames - stream->render_base;
+        *frames = written > queued ? written - queued : 0;
+        if (!since_standby) *frames += stream->render_base;
     }
     pthread_mutex_unlock(&stream->lock);
     return result;
+}
+
+static int output_position(const struct audio_stream_out *api, uint64_t *frames,
+                           struct timespec *timestamp)
+{
+    return playback_position(api, frames, timestamp, false);
 }
 
 static int output_render_position(const struct audio_stream_out *api, uint32_t *frames)
 {
     uint64_t presented;
     struct timespec timestamp;
-    int result = output_position(api, &presented, &timestamp);
+    int result = playback_position(api, &presented, &timestamp, true);
     if (!result) *frames = presented;
     return result;
 }
