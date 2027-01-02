@@ -1,9 +1,10 @@
 name: UWS6152 ACK patch and Android configuration
+run-name: UWS6152 · ${{ inputs.target || 'kernel' }} · ${{ inputs.source_ref || github.sha }}
 on:
   workflow_dispatch:
     inputs:
       target:
-        description: Build the kernel, Android 12 primary audio HAL or DRM composer
+        description: Build only the selected kernel, WCN modules, primary audio HAL or DRM composer
         required: false
         type: choice
         default: kernel
@@ -67,11 +68,39 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
     steps:
       - uses: actions/checkout@v4
+        if: ${{ inputs.target == 'kernel' || !inputs.target }}
         with:
           ref: ${{ inputs.source_ref || github.ref }}
+      - uses: actions/checkout@v4
+        if: ${{ inputs.target == 'audio' }}
+        with:
+          ref: ${{ inputs.source_ref || github.ref }}
+          sparse-checkout: |
+            android/audio
+            ci
+      - uses: actions/checkout@v4
+        if: ${{ inputs.target == 'wcn' }}
+        with:
+          ref: ${{ inputs.source_ref || github.ref }}
+          sparse-checkout: |
+            android/wcn
+            arch/arm64
+            include
+            scripts
+            tools/include
       - name: Install tools
-        if: ${{ inputs.target != 'audio' }}
+        if: ${{ inputs.target == 'kernel' || !inputs.target }}
         run: sudo apt-get update -qq && sudo apt-get install -y clang lld llvm make flex bison bc libssl-dev libelf-dev ccache ripgrep device-tree-compiler
+      - name: Install only missing external module tools
+        if: ${{ inputs.target == 'wcn' }}
+        run: |
+          missing=()
+          for pair in clang:clang ld.lld:lld llvm-readelf:llvm make:make ccache:ccache; do
+            command -v "${pair%:*}" >/dev/null || missing+=("${pair#*:}")
+          done
+          if (( ${#missing[@]} )); then
+            sudo apt-get update -qq && sudo apt-get install -y "${missing[@]}"
+          fi
       - name: Verify original compiler
         if: ${{ inputs.target != 'audio' }}
         id: toolchain
@@ -126,7 +155,7 @@ jobs:
           mkdir -p audio-out
           bash ci/build-audio-hal.sh 2>&1 | tee audio-out/build.log
       - uses: actions/cache/save@v4
-        if: ${{ !cancelled() && steps.ccache.outcome == 'success' }}
+        if: ${{ !cancelled() && inputs.target != 'wcn' && steps.ccache.outcome == 'success' }}
         with:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.ccache.outputs.cache-primary-key }}
@@ -138,6 +167,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: ${{ inputs.target == 'audio' && 'audio-primary' || 'gpu-final-image' }}-${{ github.sha }}-${{ github.run_attempt }}
+          name: ${{ inputs.target == 'audio' && 'audio-primary' || inputs.target == 'wcn' && 'wcn-modules' || 'gpu-final-image' }}-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ inputs.target == 'audio' && 'audio-out/' || 'dsh-out/' }}
           retention-days: 7
