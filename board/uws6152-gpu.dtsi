@@ -47,7 +47,11 @@
   /* Linux sc2730 descriptor of_match is dcdc-modem; vendor node DCDC_MODEM. */
   gpu_shipping_supply: dcdc-modem {
    regulator-name = "vddmodem";
-   /* Deliberately omit voltage constraints: preserve boot voltage. */
+   /* Shared rail: preserve the factory limits and never power it down. */
+   regulator-min-microvolt = <200000>;
+   regulator-max-microvolt = <1596875>;
+   regulator-ramp-delay = <25000>;
+   regulator-always-on;
   };
  };
 };

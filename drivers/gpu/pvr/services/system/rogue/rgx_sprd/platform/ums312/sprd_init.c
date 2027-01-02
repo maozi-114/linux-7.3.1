@@ -99,8 +99,7 @@ static int power_on(struct device *dev)
 {
  int err, rollback, i;
  if (gpu.powered) return 0;
- /* Shipping consumer is shared DCDC_MODEM; legacy Sharkl5 never toggles
-  * this regulator. Require the boot rail on; never change its voltage/state. */
+ /* DCDC_MODEM is shared. The driver never disables this supply. */
  err = regulator_is_enabled(gpu.supply);
  if (err <= 0) return err < 0 ? err : -EIO;
  err = power_update(&gpu.top, false);
@@ -120,8 +119,15 @@ static int power_on(struct device *dev)
   if (err) goto clocks_off;
  }
  udelay(200);
- /* The hardware controller sequences voltage and clocks together. */
- err = regmap_update_bits(gpu.dvfs.map, gpu.dvfs.offset, gpu.dvfs.mask, gpu.index);
+ /* The index register alone leaves both muxes at 384 MHz on UWS6152.
+  * Use SharkL5's software clock path, after the OPP voltage vote. */
+ err = clk_set_parent(gpu.clocks[2], gpu.clocks[6]);
+ if (err) goto clocks_off;
+ err = clk_set_parent(gpu.clocks[4], gpu.clocks[6]);
+ if (err) goto clocks_off;
+ err = clk_set_parent(gpu.clocks[4], gpu.clocks[6 + gpu.index]);
+ if (err) goto clocks_off;
+ err = clk_set_parent(gpu.clocks[2], gpu.clocks[6 + gpu.index]);
  if (err) goto clocks_off;
  /* Select manual QoS, AW/AR thresholds 15 and priorities 6. */
  err = regmap_update_bits(gpu.qos.map, gpu.qos.offset, gpu.qos.mask, 0x1ff66);
@@ -149,7 +155,8 @@ static int power_off(void)
 {
  int i, err, ret = 0;
  if (!gpu.powered) return 0;
- regmap_update_bits(gpu.dvfs.map, gpu.dvfs.offset, gpu.dvfs.mask, 0);
+ clk_set_parent(gpu.clocks[2], gpu.clocks[6]);
+ clk_set_parent(gpu.clocks[4], gpu.clocks[6]);
  for (i = 5; i >= 0; i--)
   clk_disable_unprepare(gpu.clocks[i]);
  for (i = ARRAY_SIZE(gpu.clocks) - 1; i >= 6; i--)
@@ -222,6 +229,17 @@ PVRSRV_ERROR RgxSprdInit(PVRSRV_DEVICE_CONFIG *config,
  if (err) goto clocks_put;
  err = of_property_read_u32_index(dev->of_node, "sprd,dvfs-khz", gpu.index, &gpu.khz);
  if (err) goto clocks_put;
+ if (gpu.index >= ARRAY_SIZE(gpu.clocks) - 6) { err = -EINVAL; goto clocks_put; }
+ /* The shipping 512 and 614.4 MHz OPPs both require 750 mV. Keep a
+  * minimum vote while bound; never lower a higher modem voltage. */
+ if (gpu.index && regulator_get_voltage(gpu.supply) < 750000) {
+  err = regulator_set_voltage(gpu.supply, 750000, 1596875);
+  if (err || regulator_get_voltage(gpu.supply) < 750000) {
+   dev_warn(dev, "GPU voltage vote unavailable (%d); using 384 MHz\n", err);
+   gpu.index = 0;
+   gpu.khz = 384000;
+  }
+ }
  rate = (unsigned long)gpu.khz * 1000;
  if (!rate || rate > U32_MAX) { err = -EINVAL; goto clocks_put; }
  timing->ui32CoreClockSpeed = rate;
@@ -232,8 +250,9 @@ PVRSRV_ERROR RgxSprdInit(PVRSRV_DEVICE_CONFIG *config,
  config->pfnPostPowerState = post_power;
  err = power_on(dev);
  if (err) goto clocks_put;
- dev_info(dev, "GPU requested HW DVFS index %u (%u kHz), QoS 0x1ff66\n",
-          gpu.index, gpu.khz);
+ dev_info(dev, "GPU OPP %u (%u kHz), rail %d uV, core %lu mem %lu Hz\n",
+          gpu.index, gpu.khz, regulator_get_voltage(gpu.supply),
+          clk_get_rate(gpu.clocks[2]), clk_get_rate(gpu.clocks[4]));
  gpu.dev = dev;
  return PVRSRV_OK;
 clocks_put:

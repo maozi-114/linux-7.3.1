@@ -1,0 +1,10 @@
+service vendor.watch-bt-profiles /vendor/bin/sh /vendor/bin/watch-bt-profiles.sh
+    disabled
+    oneshot
+    user root
+    group root system bluetooth
+    seclabel u:r:shell:s0
+    stdio_to_kmsg
+
+on property:sys.boot_completed=1
+    start vendor.watch-bt-profiles
