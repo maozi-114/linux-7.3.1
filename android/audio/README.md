@@ -54,13 +54,16 @@ This service has not been compiled in a complete AOSP tree or installed. The
 Android 12 GSI remains the kernel test environment; its framework does not
 serve as the AIDL HAL integration test. No system/product partition is changed.
 
-The current kernel has no registered sound card. Required hardware chain from
-4.14.98: AUDCP firmware boot and access, mailbox/audio SIPC command transport,
-VBC v4 DAI, DMA PCM, SC2730 digital/analog codec, and the board machine route.
-Core ALSA config alone does not complete this chain.
+Kernel 19a492026 registers UWS6152 C0D0 playback and capture via AP01 and
+SC2730 digital. Registration does not verify DMA transfers, analog speaker
+power, mic bias or physical routing. On the VNDK30 Android 12 watch, use
+`sh stage-vndk30.sh ARTIFACT NEW_DIRECTORY` to prepare only the 32-bit service
+backend and primary policy include. The board-specific filename targets
+`ro.hardware=uws6152_1h10_go` without replacing the ums312 blob. Retain the
+outer policy XML including Bluetooth, USB and remote submix. The staging
+command does not install files or change the running audio service.
 
 `uws6152-alsa-probe` enumerates the actual `/dev/snd` PCM endpoints and queries
 `PCM_INFO` / `HW_REFINE` using the standard ALSA UAPI. It does not start PCM
-streaming. The static ARM64 version compiles and executes on the current GSI;
-it currently reports `/dev/snd: No such file or directory`, as expected before
-the hardware chain is registered. Use it again after the machine driver probes.
+streaming. Run it with audio group access on 7.3.1. The GSI shell can list the
+nodes but cannot open them; recovery uses a different kernel and sound card.
