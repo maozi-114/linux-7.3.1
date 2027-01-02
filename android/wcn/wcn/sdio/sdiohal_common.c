@@ -1102,12 +1102,11 @@ int sdiohal_list_push(int channel, struct mbuf_t *head,
 	if (unlikely(p_data->card_dump_flag == true))
 		return -ENODEV;
 
-	sdiohal_mbuf_list_check(channel, head, tail, num, __func__,
-				(channel < SDIO_CHN_TX_NUM ?
-				SDIOHAL_WRITE : SDIOHAL_READ),
-				(channel < SDIO_CHN_TX_NUM ?
-				SDIOHAL_NORMAL_LEVEL :
-				SDIOHAL_LIST_LEVEL));
+	/* RX consumers may have taken ownership of the payload. The returned
+	 * nodes are checked below; only outgoing TX requires a live buffer. */
+	if (channel < SDIO_CHN_TX_NUM)
+		sdiohal_mbuf_list_check(channel, head, tail, num, __func__,
+					SDIOHAL_WRITE, SDIOHAL_NORMAL_LEVEL);
 	if ((channel < 0) || (channel >= SDIO_CHANNEL_NUM) ||
 	    (!head) || (!tail) || (num <= 0)) {
 		dump_stack();
