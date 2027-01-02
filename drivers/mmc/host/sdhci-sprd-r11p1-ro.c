@@ -86,6 +86,12 @@ static inline void sdhci_sprd_writew(struct sdhci_host *host, u16 val, int reg)
 	 */
 	if (reg == SDHCI_HOST_CONTROL2)
 		val &= ~(SDHCI_CTRL_64BIT_ADDR | SDHCI_CTRL_ADMA2_LEN_MODE);
+	/* The command starts ADMA. Publish the coherent descriptor table and
+	 * order the relaxed setup writes before the controller fetches it,
+	 * as in the SharkL5 4.14.98 transfer/command sequence.
+	 */
+	if (reg == SDHCI_COMMAND)
+		wmb();
 	writew_relaxed(val, host->ioaddr + reg);
 }
 
