@@ -17,6 +17,10 @@
 	};
 };
 &{/soc/aon/spi@32100000/pmic@0} {
+	vibrator@1b90 {
+		compatible = "sprd,sc2730-vibrator";
+		reg = <0x1b90>;
+	};
 	efuse@300 {
 		compatible = "sprd,sc2730-efuse";
 		reg = <0x300>;
@@ -26,6 +30,7 @@
 		fgu_calib: calib@6 { reg = <6 2>; };
 	};
 	fgu@c00 {
+		extcon = <&usb_extcon>;
 		compatible = "sprd,uws6152-fgu", "sprd,sc2730-fgu";
 		reg = <0xc00>;
 		nvmem-cell-names = "fgu_calib";

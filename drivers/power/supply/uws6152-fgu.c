@@ -2,6 +2,7 @@
 /* SC2730 telemetry. Leave the charger, saved SOC and coulomb counter alone. */
 #include <linux/delay.h>
 #include <linux/devm-helpers.h>
+#include <linux/extcon.h>
 #include <linux/math64.h>
 #include <linux/module.h>
 #include <linux/nvmem-consumer.h>
@@ -13,10 +14,45 @@
 struct watch_fgu {
 	struct regmap *map;
 	struct power_supply *psy;
+	struct power_supply *usb;
+	struct extcon_dev *extcon;
+	struct notifier_block vbus_nb;
 	struct delayed_work refresh;
 	u32 base;
 	int adc_per_v;
 };
+
+/* VBUS and net battery current are independent under load. */
+static enum power_supply_property usb_props[] = { POWER_SUPPLY_PROP_ONLINE };
+
+static int watch_usb_get(struct power_supply *psy, enum power_supply_property prop,
+			 union power_supply_propval *val)
+{
+	struct watch_fgu *f = power_supply_get_drvdata(psy);
+	int online = extcon_get_state(f->extcon, EXTCON_USB);
+
+	if (online < 0)
+		return online;
+	val->intval = online;
+	return 0;
+}
+
+static const struct power_supply_desc watch_usb_desc = {
+	.name = "usb",
+	.type = POWER_SUPPLY_TYPE_USB,
+	.properties = usb_props,
+	.num_properties = ARRAY_SIZE(usb_props),
+	.get_property = watch_usb_get,
+};
+
+static int watch_vbus(struct notifier_block *nb, unsigned long event, void *data)
+{
+	struct watch_fgu *f = container_of(nb, struct watch_fgu, vbus_nb);
+
+	power_supply_changed(f->usb);
+	power_supply_changed(f->psy);
+	return NOTIFY_OK;
+}
 
 static enum power_supply_property watch_props[] = {
 	POWER_SUPPLY_PROP_PRESENT, POWER_SUPPLY_PROP_STATUS,
@@ -97,6 +133,9 @@ static int watch_probe(struct platform_device *pdev)
 	f = devm_kzalloc(dev, sizeof(*f), GFP_KERNEL);
 	if (!f)
 		return -ENOMEM;
+	f->extcon = extcon_get_edev_by_phandle(dev, 0);
+	if (IS_ERR(f->extcon))
+		return dev_err_probe(dev, PTR_ERR(f->extcon), "VBUS extcon\n");
 	f->map = dev_get_regmap(dev->parent, NULL);
 	if (!f->map)
 		return -ENODEV;
@@ -119,6 +158,14 @@ static int watch_probe(struct platform_device *pdev)
 	f->psy = devm_power_supply_register(dev, &watch_desc, &cfg);
 	if (IS_ERR(f->psy))
 		return dev_err_probe(dev, PTR_ERR(f->psy), "battery registration\n");
+	cfg.fwnode = NULL;
+	f->usb = devm_power_supply_register(dev, &watch_usb_desc, &cfg);
+	if (IS_ERR(f->usb))
+		return dev_err_probe(dev, PTR_ERR(f->usb), "USB supply\n");
+	f->vbus_nb.notifier_call = watch_vbus;
+	ret = devm_extcon_register_notifier(dev, f->extcon, EXTCON_USB, &f->vbus_nb);
+	if (ret)
+		return ret;
 	ret = devm_delayed_work_autocancel(dev, &f->refresh, watch_refresh);
 	if (ret)
 		return ret;
