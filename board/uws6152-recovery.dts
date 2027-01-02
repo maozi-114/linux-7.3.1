@@ -287,6 +287,7 @@
 		};
 
 		aud_codec: audio-codec@33750000 {
+			sprd,audio-pmic = <&{/soc/aon/spi@32100000/pmic@0}>;
 			compatible = "sprd,sharkl5-sc2730-digital";
 			reg = <0 0x33750000 0 0x1000>;
 			sprd,syscon-agcp-ahb = <&aud_ahb>;

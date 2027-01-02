@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /* SharkL5 AP01 PCM and SC2730 digital audio, based on UNISOC VBC v4. */
 #include <linux/clk.h>
+#include <linux/delay.h>
+#include <linux/spi/spi.h>
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/of.h>
@@ -12,13 +14,110 @@
 #include "sharkl5-audcp.h"
 #include "sharkl5-vbc-abi.h"
 
+/* SC2730 PMIC addresses, distinct from the AUDCP digital register window.
+ * Mirror the 4.14.98 AUDIF and DAPM supplies; PA and microphone stay off.
+ */
+struct sc2730_step {
+	u16 reg, mask;
+};
+
+static const struct sc2730_step common_path[] = {
+	{ 0x1808, BIT(4) }, /* analog register access */
+	{ 0x1000, BIT(13) | BIT(9) | BIT(4) }, /* VB, BG, BIAS */
+	{ 0x180c, BIT(7) | BIT(1) | BIT(0) }, /* SCLK, AUDIF */
+	{ 0x1b94, BIT(1) }, /* 6.5 MHz TX inversion */
+	{ 0x1b78, BIT(8) }, /* crystal */
+	{ 0x0100, BIT(1) }, /* TOPA clock */
+	{ 0x0140, BIT(4) }, /* clear 5P mode */
+	{ 0x0110, BIT(8) }, /* AUDIF ET */
+	{ 0x1068, BIT(15) | BIT(13) | BIT(12) | BIT(11) },
+	{ 0x1100, BIT(9) | BIT(1) }, /* DCL and soft driver clock */
+	{ 0x10fc, BIT(15) | BIT(10) | BIT(0) }, /* DCL reset release */
+};
+
+struct sc2730_path {
+	unsigned int saved[ARRAY_SIZE(common_path)];
+	unsigned int count;
+};
+
 struct shark_audio {
+	struct regmap *pmic;
+	struct sc2730_path shared, path[2];
+	unsigned int users;
 	void __iomem *base;
 	struct regmap *ahb;
 	struct clk_bulk_data *clks;
 	int nclks;
 	struct sprd_pcm_dma_params dma[2];
 };
+
+static const struct sc2730_step converters[2][3] = {
+	{ { 0x1068, BIT(8) }, { 0x0108, BIT(2) | BIT(4) } },
+	{ { 0x1074, BIT(11) | BIT(10) }, { 0x1068, BIT(9) }, { 0x0108, BIT(3) } },
+};
+
+static void sc2730_restore(struct shark_audio *a, struct sc2730_path *path,
+			   const struct sc2730_step *steps)
+{
+	while (path->count) {
+		unsigned int i = --path->count;
+
+		regmap_update_bits(a->pmic, steps[i].reg, steps[i].mask, path->saved[i]);
+	}
+}
+
+static int sc2730_enable(struct shark_audio *a, struct sc2730_path *path,
+			 const struct sc2730_step *steps, unsigned int n)
+{
+	int ret;
+
+	while (path->count < n) {
+		unsigned int i = path->count;
+		const struct sc2730_step *s = &steps[i];
+
+		ret = regmap_read(a->pmic, s->reg, &path->saved[i]);
+		if (ret)
+			goto undo;
+		path->count++;
+		ret = regmap_update_bits(a->pmic, s->reg, s->mask,
+					 s->reg == 0x0140 ? 0 : s->mask);
+		if (ret)
+			goto undo;
+		if (s->reg == 0x0100) {
+			ret = regmap_set_bits(a->pmic, 0x0104, BIT(2) | BIT(1));
+			if (ret)
+				goto undo;
+			udelay(10);
+			ret = regmap_clear_bits(a->pmic, 0x0104, BIT(2) | BIT(1));
+			if (ret)
+				goto undo;
+		}
+		if (s->reg == 0x10fc)
+			usleep_range(200, 300);
+	}
+	return 0;
+undo:
+	sc2730_restore(a, path, steps);
+	return ret;
+}
+
+/* ASoC serializes startup/shutdown on this single PCM link. */
+static int sc2730_start(struct shark_audio *a, int stream)
+{
+	int ret;
+
+	if (!a->users) {
+		ret = sc2730_enable(a, &a->shared, common_path, ARRAY_SIZE(common_path));
+		if (ret)
+			return ret;
+	}
+	ret = sc2730_enable(a, &a->path[stream], converters[stream], stream ? 3 : 2);
+	if (!ret)
+		a->users++;
+	else if (!a->users)
+		sc2730_restore(a, &a->shared, common_path);
+	return ret;
+}
 
 static void audio_update(struct shark_audio *a, u32 reg, u32 mask, u32 val)
 {
@@ -79,6 +178,8 @@ static int shark_startup(struct snd_pcm_substream *s, struct snd_soc_dai *dai)
 	}
 	if (a->ahb) {
 		ret = regmap_set_bits(a->ahb, 0, BIT(20));
+		if (!ret)
+			ret = sc2730_start(a, s->stream);
 		if (ret)
 			clk_bulk_disable_unprepare(a->nclks, a->clks);
 	}
@@ -91,8 +192,12 @@ static void shark_shutdown(struct snd_pcm_substream *s, struct snd_soc_dai *dai)
 
 	if (!a->ahb)
 		ap01_command(dai->dev->parent, s->stream, false);
-	else
+	else {
 		audio_update(a, 0, s->stream ? 0xa : 5, 0);
+		sc2730_restore(a, &a->path[s->stream], converters[s->stream]);
+		if (!--a->users)
+			sc2730_restore(a, &a->shared, common_path);
+	}
 	clk_bulk_disable_unprepare(a->nclks, a->clks);
 }
 
@@ -259,6 +364,19 @@ static int shark_probe(struct platform_device *pdev)
 			}
 		}
 	} else {
+		struct device_node *node = of_parse_phandle(np, "sprd,audio-pmic", 0);
+		struct device *pmic;
+
+		if (!node)
+			return -EINVAL;
+		pmic = bus_find_device_by_of_node(&spi_bus_type, node);
+		of_node_put(node);
+		if (!pmic)
+			return -EPROBE_DEFER;
+		a->pmic = dev_get_regmap(pmic, NULL);
+		put_device(pmic);
+		if (!a->pmic)
+			return -EPROBE_DEFER;
 		dai->name = "sc2730-digital";
 		a->ahb = syscon_regmap_lookup_by_phandle(np, "sprd,syscon-agcp-ahb");
 		if (IS_ERR(a->ahb))
