@@ -121,6 +121,15 @@ static uint32_t binder_debug_mask = BINDER_DEBUG_USER_ERROR |
 	BINDER_DEBUG_FAILED_TRANSACTION | BINDER_DEBUG_DEAD_TRANSACTION;
 module_param_named(debug_mask, binder_debug_mask, uint, 0644);
 
+/* Android 12 libbinder treats _IO('r', 20) as an unknown command and
+ * aborts system_server during display callbacks to frozen applications.
+ * Keep the queued transaction and freezer bookkeeping unchanged. Newer
+ * userspace can opt back into the distinct pending status at boot/runtime.
+ */
+static bool report_pending_frozen;
+module_param(report_pending_frozen, bool, 0644);
+MODULE_PARM_DESC(report_pending_frozen, "Return BR_TRANSACTION_PENDING_FROZEN to userspace");
+
 char *binder_devices_param = CONFIG_ANDROID_BINDER_DEVICES;
 module_param_named(devices, binder_devices_param, charp, 0444);
 
@@ -5045,7 +5054,8 @@ retry:
 			if (proc->oneway_spam_detection_enabled &&
 				   w->type == BINDER_WORK_TRANSACTION_ONEWAY_SPAM_SUSPECT)
 				cmd = BR_ONEWAY_SPAM_SUSPECT;
-			else if (w->type == BINDER_WORK_TRANSACTION_PENDING)
+			else if (w->type == BINDER_WORK_TRANSACTION_PENDING &&
+				 READ_ONCE(report_pending_frozen))
 				cmd = BR_TRANSACTION_PENDING_FROZEN;
 			else
 				cmd = BR_TRANSACTION_COMPLETE;
