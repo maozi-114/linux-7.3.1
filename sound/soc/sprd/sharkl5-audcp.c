@@ -7,8 +7,10 @@
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
 #include <linux/of_reserved_mem.h>
+#include <linux/of_platform.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
+#include "sharkl5-audcp.h"
 
 #define AGDSP_BOOT_OK 0xbeee
 
@@ -30,6 +32,12 @@ struct audcp {
 		u32 address, size;
 	} info;
 	struct mbox_client client;
+	struct mbox_chan *chan;
+	struct work_struct populate;
+	struct completion reply;
+	u32 cmd_addr, cmd_size, doorbell[2];
+	u16 waiting;
+	bool populated;
 	struct audcp_ring __iomem *ring;
 	spinlock_t rx_lock;
 	bool active, ready;
@@ -37,6 +45,92 @@ struct audcp {
 	void __iomem *iram;
 	u32 iram_size, shared_size, written;
 };
+
+static int audcp_notify(struct audcp *cp, u32 low, u32 high)
+{
+	int ret;
+
+	cp->doorbell[0] = low;
+	cp->doorbell[1] = high;
+	ret = mbox_send_message(cp->chan, cp->doorbell);
+	return ret < 0 ? ret : 0;
+}
+
+static int audcp_wake(struct audcp *cp)
+{
+	u32 status;
+	int ret;
+
+	ret = regmap_set_bits(cp->aon, 0x14c, BIT(5));
+	if (ret)
+		return ret;
+	ret = audcp_notify(cp, 100, 0);
+	if (ret)
+		return ret;
+	return regmap_read_poll_timeout(cp->pmu, 0xb8, status,
+					!(status & GENMASK(31, 24)), 20, 100000);
+}
+
+static void audcp_populate(struct work_struct *work)
+{
+	struct audcp *cp = container_of(work, struct audcp, populate);
+	struct device *dev = cp->client.dev;
+	int ret;
+
+	if (cp->populated)
+		return;
+	{
+		guard(mutex)(&cp->lock);
+		ret = audcp_wake(cp);
+	}
+	if (!ret)
+		ret = devm_of_platform_populate(dev);
+	if (ret)
+		dev_err(dev, "audio domain bringup failed: %d\n", ret);
+	else
+		cp->populated = true;
+}
+
+int sharkl5_vbc_command(struct device *dev, u16 cmd, u32 stream,
+			 const void *payload, size_t len)
+{
+	struct audcp *cp = dev_get_drvdata(dev);
+	struct audcp_ring __iomem *ring = cp->ring;
+	struct audcp_msg msg = { .command = cmd, .param = { 0, stream, 1, 0 } };
+	u32 wr;
+	int ret;
+
+	guard(mutex)(&cp->lock);
+	if (!READ_ONCE(cp->ready))
+		return -EHOSTDOWN;
+	if (len > cp->cmd_size)
+		return -EMSGSIZE;
+	if (payload) {
+		ret = audcp_wake(cp);
+		if (ret)
+			return ret;
+		memcpy_toio(cp->shared, payload, len);
+		msg.param[2] = cp->cmd_addr;
+	}
+	wr = readl(&ring->tx_write);
+	if (wr - readl(&ring->tx_read) >= ARRAY_SIZE(ring->tx))
+		return -EBUSY;
+	if (payload) {
+		reinit_completion(&cp->reply);
+		WRITE_ONCE(cp->waiting, cmd);
+	}
+	memcpy_toio(&ring->tx[wr % ARRAY_SIZE(ring->tx)], &msg, sizeof(msg));
+	writel(wr + 1, &ring->tx_write);
+	ret = audcp_notify(cp, 0, (u32)cmd << 16);
+	if (!ret && payload && !wait_for_completion_timeout(&cp->reply, HZ))
+		ret = -ETIMEDOUT;
+	WRITE_ONCE(cp->waiting, 0);
+	if (ret)
+		dev_err(dev, "VBC cmd %u stream %u: %d, tx %u/%u rx %u/%u\n",
+			cmd, stream, ret, readl(&ring->tx_read), readl(&ring->tx_write),
+			readl(&ring->rx_read), readl(&ring->rx_write));
+	return ret;
+}
 
 static void audcp_receive(struct mbox_client *client, void *data)
 {
@@ -58,6 +152,9 @@ static void audcp_receive(struct mbox_client *client, void *data)
 		    msg.param[0] == AGDSP_BOOT_OK) {
 			WRITE_ONCE(cp->ready, true);
 			dev_info(client->dev, "AGDSP boot acknowledged\n");
+			schedule_work(&cp->populate);
+		} else if (!msg.channel && msg.command && msg.command == READ_ONCE(cp->waiting)) {
+			complete(&cp->reply);
 		}
 		writel(++rd, &ring->rx_read);
 	}
@@ -257,17 +354,24 @@ static int audcp_probe(struct platform_device *pdev)
 		return -ENOMEM;
 	if (msg[1] != sizeof(struct audcp_ring))
 		return -EINVAL;
+	cp->cmd_addr = cmd[0];
+	cp->cmd_size = cmd[1];
 	cp->shared_size = cmd[1] + msg[1];
 	cp->shared = devm_ioremap_wc(dev, cmd[0], cp->shared_size);
 	if (!cp->shared)
 		return -ENOMEM;
 	cp->ring = (struct audcp_ring __iomem *)(cp->shared + cmd[1]);
 	spin_lock_init(&cp->rx_lock);
+	init_completion(&cp->reply);
+	INIT_WORK(&cp->populate, audcp_populate);
+	cp->client.tx_block = true;
+	cp->client.tx_tout = 200;
 	cp->client.dev = dev;
 	cp->client.rx_callback = audcp_receive;
 	chan = mbox_request_channel(&cp->client, 0);
 	if (IS_ERR(chan))
 		return dev_err_probe(dev, PTR_ERR(chan), "AUDCP mailbox\n");
+	cp->chan = chan;
 	ret = devm_add_action_or_reset(dev, audcp_free_channel, chan);
 	if (ret)
 		return ret;
@@ -285,6 +389,7 @@ static struct platform_driver audcp_driver = {
 	.probe = audcp_probe,
 	.driver = {
 		.name = "sharkl5-audcp",
+		.suppress_bind_attrs = true,
 		.of_match_table = audcp_match,
 		.dev_groups = audcp_groups,
 	},

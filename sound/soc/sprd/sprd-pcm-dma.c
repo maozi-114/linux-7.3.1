@@ -27,6 +27,7 @@ struct sprd_pcm_dma_data {
 };
 
 struct sprd_pcm_dma_private {
+	struct work_struct period_work;
 	struct snd_pcm_substream *substream;
 	struct sprd_pcm_dma_params *params;
 	struct sprd_pcm_dma_data data[SPRD_PCM_CHANNEL_MAX];
@@ -45,6 +46,14 @@ static const struct snd_pcm_hardware sprd_pcm_hardware = {
 	.periods_max = PAGE_SIZE / SPRD_PCM_DMA_LINKLIST_SIZE,
 	.buffer_bytes_max = 64 * 1024,
 };
+
+static void sprd_pcm_period_work(struct work_struct *work)
+{
+	struct sprd_pcm_dma_private *p = container_of(work, struct sprd_pcm_dma_private,
+						     period_work);
+
+	snd_pcm_period_elapsed(p->substream);
+}
 
 static int sprd_pcm_open(struct snd_soc_component *component,
 			 struct snd_pcm_substream *substream)
@@ -94,6 +103,7 @@ static int sprd_pcm_open(struct snd_soc_component *component,
 	dma_private->hw_chan = hw_chan;
 	runtime->private_data = dma_private;
 	dma_private->substream = substream;
+	INIT_WORK(&dma_private->period_work, sprd_pcm_period_work);
 
 	return 0;
 
@@ -134,7 +144,10 @@ static void sprd_pcm_dma_complete(void *data)
 	struct sprd_pcm_dma_private *dma_private = data;
 	struct snd_pcm_substream *substream = dma_private->substream;
 
-	snd_pcm_period_elapsed(substream);
+	if (substream->pcm->nonatomic)
+		schedule_work(&dma_private->period_work);
+	else
+		snd_pcm_period_elapsed(substream);
 }
 
 static void sprd_pcm_release_dma_channel(struct snd_pcm_substream *substream)
@@ -147,10 +160,14 @@ static void sprd_pcm_release_dma_channel(struct snd_pcm_substream *substream)
 		struct sprd_pcm_dma_data *data = &dma_private->data[i];
 
 		if (data->chan) {
+			dmaengine_terminate_sync(data->chan);
 			dma_release_channel(data->chan);
+			data->desc = NULL;
 			data->chan = NULL;
 		}
 	}
+	/* A subsequent hw_params on the same open file must reacquire DMA. */
+	dma_private->params = NULL;
 }
 
 static int sprd_pcm_request_dma_channel(struct snd_soc_component *component,
@@ -216,7 +233,8 @@ static int sprd_pcm_hw_params(struct snd_soc_component *component,
 	}
 
 	sg_num = totsize / period;
-	dma_private->dma_addr_offset = totsize / channels;
+	dma_private->dma_addr_offset = dma_params->interleaved ?
+		params_physical_width(params) / 8 : totsize / channels;
 
 	sg = devm_kcalloc(component->dev, sg_num, sizeof(*sg), GFP_KERNEL);
 	if (!sg) {
@@ -253,7 +271,8 @@ static int sprd_pcm_hw_params(struct snd_soc_component *component,
 
 			sg_dma_len(sgt) = sg_len;
 			sg_dma_address(sgt) = runtime->dma_addr +
-				i * dma_private->dma_addr_offset + sg_len * j;
+				i * dma_private->dma_addr_offset +
+				(dma_params->interleaved ? period : sg_len) * j;
 		}
 
 		/*
@@ -262,6 +281,8 @@ static int sprd_pcm_hw_params(struct snd_soc_component *component,
 		 */
 		link.virt_addr = (unsigned long)data->virt;
 		link.phy_addr = data->phys;
+		if (dma_params->interleaved)
+			link.memory_step = channels * dma_private->dma_addr_offset;
 
 		ret = dmaengine_slave_config(chan, &config);
 		if (ret) {
@@ -285,7 +306,7 @@ static int sprd_pcm_hw_params(struct snd_soc_component *component,
 			goto config_err;
 		}
 
-		if (!runtime->no_period_wakeup) {
+		if (!runtime->no_period_wakeup && (!dma_params->interleaved || !i)) {
 			data->desc->callback = sprd_pcm_dma_complete;
 			data->desc->callback_param = dma_private;
 		}
@@ -305,7 +326,10 @@ sg_err:
 static int sprd_pcm_hw_free(struct snd_soc_component *component,
 			    struct snd_pcm_substream *substream)
 {
+	struct sprd_pcm_dma_private *p = substream->runtime->private_data;
+
 	sprd_pcm_release_dma_channel(substream);
+	cancel_work_sync(&p->period_work);
 
 	return 0;
 }
@@ -404,6 +428,10 @@ static snd_pcm_uframes_t sprd_pcm_pointer(struct snd_soc_component *component,
 		 */
 		pointer[i] = state.residue - runtime->dma_addr -
 			i * dma_private->dma_addr_offset;
+		if (dma_private->params->interleaved) {
+			bytes_of_pointer = pointer[i];
+			break;
+		}
 
 		if (i == 0) {
 			bytes_of_pointer = pointer[i];

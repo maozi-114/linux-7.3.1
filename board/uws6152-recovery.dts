@@ -238,6 +238,9 @@
 
 / {
 	audiocp_boot {
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
 		mboxes = <&audcp_mbox 5>;
 		compatible = "sprd,sharkl5-audcp-boot";
 		sprd,pmu = <&emmc_ph_2>;
@@ -246,6 +249,57 @@
 		sprd,audcp-aon-iram = <0xa400 0x1000>;
 		sprd,cmdaddr = <0x87780000 0x400>;
 		sprd,smsg-addr = <0x87780400 0xa10>;
+
+		aud_ahb: syscon@335e0000 {
+			compatible = "syscon";
+			reg = <0 0x335e0000 0 0x1000>;
+		};
+
+		aud_gate: audcpahb-gate {
+			compatible = "sprd,sharkl5-audcpahb-gate";
+			sprd,syscon = <&aud_ahb>;
+			clocks = <&ph_1d>;
+			#clock-cells = <1>;
+		};
+
+		aud_dma: dma-controller@33580000 {
+			compatible = "sprd,sharkl5-dma";
+			reg = <0 0x33580000 0 0x4000>;
+			interrupts = <0 180 4>;
+			#dma-cells = <1>;
+			dma-channels = <32>;
+			clock-names = "enable", "ashb_eb";
+			clocks = <&aud_gate 5>, <&aud_gate 12>;
+		};
+
+		aud_pcm: pcm {
+			compatible = "sprd,pcm-platform";
+			dmas = <&aud_dma 1>, <&aud_dma 2>, <&aud_dma 3>, <&aud_dma 4>;
+			dma-names = "normal_p_l", "normal_p_r", "normal_c_l", "normal_c_r";
+		};
+
+		aud_vbc: vbc@33480000 {
+			compatible = "sprd,sharkl5-vbc";
+			reg = <0 0x33480000 0 0x1000>;
+			sprd,vbc-phy-offset = <0x32000000>;
+			clocks = <&aud_gate 8>, <&aud_gate 9>, <&aud_gate 15>;
+			#sound-dai-cells = <0>;
+		};
+
+		aud_codec: audio-codec@33750000 {
+			compatible = "sprd,sharkl5-sc2730-digital";
+			reg = <0 0x33750000 0 0x1000>;
+			sprd,syscon-agcp-ahb = <&aud_ahb>;
+			clocks = <&aud_gate 14>;
+			#sound-dai-cells = <0>;
+		};
+
+		sound {
+			compatible = "sprd,uws6152-audio";
+			sprd,cpu = <&aud_vbc>;
+			sprd,codec = <&aud_codec>;
+			sprd,platform = <&aud_pcm>;
+		};
 	};
 };
 

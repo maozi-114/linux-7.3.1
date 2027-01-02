@@ -116,6 +116,7 @@ enum sprd_dma_int_type {
 
 /*
  * struct sprd_dma_linklist - DMA link-list address structure
+ * @memory_step: byte stride between samples on the memory side, zero for packed
  * @virt_addr: link-list virtual address to configure link-list node
  * @phy_addr: link-list physical address to link DMA transfer
  * @wrap_addr: the wrap address for link-list mode, which means once the
@@ -185,6 +186,7 @@ struct sprd_dma_linklist {
 	unsigned long virt_addr;
 	phys_addr_t phy_addr;
 	phys_addr_t wrap_addr;
+	u32 memory_step;
 };
 
 #endif

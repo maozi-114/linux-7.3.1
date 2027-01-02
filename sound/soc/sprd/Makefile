@@ -7,3 +7,4 @@ obj-$(CONFIG_SND_SOC_SPRD) += snd-soc-sprd-platform.o
 
 obj-$(CONFIG_SND_SOC_SPRD_MCDT) += sprd-mcdt.o
 obj-$(CONFIG_SND_SOC_SPRD_SHARKL5_AUDCP) += sharkl5-audcp.o
+obj-$(CONFIG_SND_SOC_SPRD_SHARKL5_AUDCP) += sharkl5-vbc.o

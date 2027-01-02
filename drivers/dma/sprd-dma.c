@@ -793,6 +793,12 @@ static int sprd_dma_fill_desc(struct dma_chan *chan,
 		return dst_datawidth;
 	}
 
+	if (schan->linklist.memory_step) {
+		if (dir == DMA_MEM_TO_DEV)
+			src_step = schan->linklist.memory_step;
+		else if (dir == DMA_DEV_TO_MEM)
+			dst_step = schan->linklist.memory_step;
+	}
 	hw->cfg = SPRD_DMA_DONOT_WAIT_BDONE << SPRD_DMA_WAIT_BDONE_OFFSET;
 
 	/*
@@ -970,10 +976,12 @@ sprd_dma_prep_slave_sg(struct dma_chan *chan, struct scatterlist *sgl,
 		schan->linklist.phy_addr = ll_cfg->phy_addr;
 		schan->linklist.virt_addr = ll_cfg->virt_addr;
 		schan->linklist.wrap_addr = ll_cfg->wrap_addr;
+		schan->linklist.memory_step = ll_cfg->memory_step;
 	} else {
 		schan->linklist.phy_addr = 0;
 		schan->linklist.virt_addr = 0;
 		schan->linklist.wrap_addr = 0;
+		schan->linklist.memory_step = 0;
 	}
 
 	/*
@@ -1265,6 +1273,7 @@ static void sprd_dma_remove(struct platform_device *pdev)
 
 static const struct of_device_id sprd_dma_match[] = {
 	{ .compatible = "sprd,sc9860-dma", },
+	{ .compatible = "sprd,sharkl5-dma", },
 	{},
 };
 MODULE_DEVICE_TABLE(of, sprd_dma_match);

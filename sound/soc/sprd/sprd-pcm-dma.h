@@ -9,6 +9,7 @@
 extern const struct snd_compress_ops sprd_platform_compress_ops;
 
 struct sprd_pcm_dma_params {
+	bool interleaved;
 	dma_addr_t dev_phys[SPRD_PCM_CHANNEL_MAX];
 	u32 datawidth[SPRD_PCM_CHANNEL_MAX];
 	u32 fragment_len[SPRD_PCM_CHANNEL_MAX];
