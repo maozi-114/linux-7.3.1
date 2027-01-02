@@ -519,29 +519,29 @@ static ssize_t cproc_proc_read(struct file *filp,
 static int cproc_proc_copy_iram(struct cproc_device *cproc)
 {
 	struct cproc_ctrl	*ctrl;
-	void *vmem;
+	void __iomem *iram;
+	unsigned int i;
 
 	ctrl = cproc->initdata->ctrl;
 
 	if (ctrl->iram_loaded)
 		return 0;
 
-	ctrl->iram_loaded = 1;
 	pr_debug("%s: addr =0x%p, size =%d\n",
 		__func__,
 		(void *)ctrl->iram_addr,
 		ctrl->iram_size);
 
-	vmem = modem_ram_vmap_nocache(SOC_MODEM,
-				      ctrl->iram_addr,
-				      ctrl->iram_size);
-	if (!vmem)
+	iram = ioremap(ctrl->iram_addr, ctrl->iram_size);
+	if (!iram)
 		return -ENOMEM;
 
-	unalign_memcpy(vmem,
-		       (void *)ctrl->iram_data,
-		       ctrl->iram_size);
-	modem_ram_unmap(SOC_MODEM, vmem);
+	/* ARM64 memcpy may use an unaligned final pair on a 196-byte image.
+	 * PUBCP IRAM is Device memory and accepts aligned word writes. */
+	for (i = 0; i < ctrl->iram_size / sizeof(u32); i++)
+		writel(ctrl->iram_data[i], iram + i * sizeof(u32));
+	iounmap(iram);
+	ctrl->iram_loaded = 1;
 
 	return 0;
 }
@@ -578,14 +578,14 @@ static unsigned long cproc_proc_copy_from_user(void *to,
 	word_dst = (u32 *)to;
 	word_src = (u32 *)src;
 	for (i = 0; i < size; i++)
-		*word_dst++ = *word_src++;
+		writel(*word_src++, (void __iomem *)word_dst++);
 
 	/*than, cpoy all left context one byte by one byte */
 	size = (n - ret) % sizeof(u32);
 	byte_dst = (u8 *)word_dst;
 	byte_src = (u8 *)word_src;
 	for (i = 0; i < size; i++)
-		*byte_dst++ = *byte_src++;
+		writeb(*byte_src++, (void __iomem *)byte_dst++);
 
 	kfree(buf);
 
@@ -632,9 +632,12 @@ static ssize_t cproc_proc_write(struct file *filp,
 		pr_debug("%s: write %s, offse = %d!\n",
 			 __func__, type, offset);
 
-		if (offset == 0 &&
-		    strstr(type, "modem"))
-			cproc_proc_copy_iram(cproc);
+		if (offset == 0 && strstr(type, "modem")) {
+			int err = cproc_proc_copy_iram(cproc);
+
+			if (err)
+				return err;
+		}
 	} else {
 		pr_err("%s: flag erro!\n", __func__);
 		return -EPERM;
