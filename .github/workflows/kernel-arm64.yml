@@ -84,14 +84,17 @@ jobs:
         with:
           path: ${{ env.CCACHE_DIR }}
           key: arm64-v2-recovery-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: arm64-v2-recovery-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-53137038078-1
+          restore-keys: arm64-v2-recovery-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-
       - uses: actions/cache/restore@v4
         if: ${{ inputs.target != 'audio' }}
         id: objects
         with:
           path: out
-          key: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-53137038078-1
+          key: watch-incremental-v1-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            watch-incremental-v1-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-
+            gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-53270645146-1
+            gpu-fixed-ff20a6e8-${{ runner.os }}-${{ steps.toolchain.outputs.hash }}-53137038078-1
       - name: Build ACK watch kernel and matching GPU with restored output
         if: ${{ inputs.target != 'audio' }}
         run: bash ci/seq21-ion-final.sh
@@ -112,7 +115,7 @@ jobs:
           path: ${{ env.CCACHE_DIR }}
           key: ${{ steps.ccache.outputs.cache-primary-key }}
       - uses: actions/cache/save@v4
-        if: ${{ !cancelled() && steps.objects.outcome == 'success' }}
+        if: ${{ success() && steps.objects.outcome == 'success' }}
         with:
           path: out
           key: ${{ steps.objects.outputs.cache-primary-key }}

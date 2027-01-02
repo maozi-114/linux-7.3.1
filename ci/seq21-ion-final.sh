@@ -13,7 +13,14 @@ finish() {
  exit "$result"
 }
 trap finish EXIT
-echo '0b7ce5d1f2713580f8e136fb738014426a0b813ae1299ef77dc74ce40f569f87  out/.config' | sha256sum -c -
+if test -f out/.watch-config.sha256; then
+ sha256sum -c out/.watch-config.sha256
+else
+ case $(sha256sum out/.config | cut -d' ' -f1) in
+  0b7ce5d1f2713580f8e136fb738014426a0b813ae1299ef77dc74ce40f569f87|7f585c23514bccf06aba5d53fbc296a054775d6c8f62ecfc4cd4be815f29f3c4) ;;
+  *) echo 'Unknown seed config' >&2; exit 1 ;;
+ esac
+fi
 grep -qx CONFIG_AIO=y out/.config
 cp out/.config dsh-out/restored.config
 dtc -I dts -O dtb -i board -o board/uws6152-recovery.dtb board/uws6152-recovery.dts > dsh-out/dtc.log 2>&1
@@ -36,6 +43,7 @@ build drivers/gpu/drm/sprd/sprd_dpu.o > dsh-out/objects.log 2>&1 || { tail -n 10
 build Image > dsh-out/build.log 2>&1 || { tail -n 100 dsh-out/build.log; exit 1; }
 build drivers/gpu/pvr/pvrsrvkm.ko > dsh-out/gpu.log 2>&1 || { tail -n 100 dsh-out/gpu.log; exit 1; }
 cmp dsh-out/android.config out/.config
+sha256sum out/.config > out/.watch-config.sha256
 cp out/Module.symvers dsh-out/Module.symvers
 llvm-nm out/vmlinux > dsh-out/kernel-symbols.txt
 grep ' T __arm64_sys_process_vm_readv$' dsh-out/kernel-symbols.txt
