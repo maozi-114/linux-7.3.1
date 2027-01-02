@@ -17,7 +17,12 @@ diff --git a/userspace/drm-hwc-port/candidate/compositor/drmdisplaycompositor.cp
 +      ret = drmModeAtomicCommit(drm->fd(), pset, flags, drm);
 +    }
      if (ret) {
-@@ -606,3 +614,14 @@
+@@ -589,2 +597,4 @@
+   active_composition_.reset(NULL);
++  for (auto &target : retired_targets_)
++    target.reset();
+   vsync_worker_.VSyncControl(false);
+@@ -606,3 +616,14 @@
      }
 +    // Keep the imported framebuffer until its own EDPI DONE. Only wait for
 +    // the previous transfer, so SF can render while this one is in flight.
@@ -32,7 +37,7 @@ diff --git a/userspace/drm-hwc-port/candidate/compositor/drmdisplaycompositor.cp
 +    }
      ret = CommitFrame(composition.get(), false);
    }
-@@ -617,3 +636,10 @@
+@@ -617,3 +638,10 @@
 -  if (present_fence)
 +  if (present_fence) {
      *present_fence = composition->take_out_fence();
@@ -44,3 +49,41 @@ diff --git a/userspace/drm-hwc-port/candidate/compositor/drmdisplaycompositor.cp
 +      ALOGE("EDPI fence wait after dup failure: %d", errno);
 +  }
    ++dump_frames_composited_;
+@@ -621,1 +649,10 @@
++  // Keep at most two retired client targets so a triple-buffered producer
++  // can reuse its GEM/FB IDs. The previous DONE was waited above. Release
++  // acquire fences immediately; never cache application overlay layers.
++  if (present_fence && !writeback && active_composition_ &&
++      active_composition_->layers().size() == 1) {
++    active_composition_->layers()[0].acquire_fence.Close();
++    retired_targets_[1] = std::move(retired_targets_[0]);
++    retired_targets_[0] = std::move(active_composition_);
++  }
+   active_composition_.swap(composition);
+diff --git a/userspace/drm-hwc-port/candidate/include/drmdisplaycompositor.h b/userspace/drm-hwc-port/candidate/include/drmdisplaycompositor.h
+--- a/userspace/drm-hwc-port/candidate/include/drmdisplaycompositor.h
++++ b/userspace/drm-hwc-port/candidate/include/drmdisplaycompositor.h
+@@ -103,1 +103,2 @@
++  std::unique_ptr<DrmDisplayComposition> retired_targets_[2];
+   std::unique_ptr<DrmDisplayComposition> active_composition_;
+diff --git a/userspace/drm-hwc-port/candidate/drmhwctwo.cpp b/userspace/drm-hwc-port/candidate/drmhwctwo.cpp
+--- a/userspace/drm-hwc-port/candidate/drmhwctwo.cpp
++++ b/userspace/drm-hwc-port/candidate/drmhwctwo.cpp
+@@ -632,3 +632,5 @@
+-  // TODO: Don't always assume geometry changed
+-  int ret = composition->SetLayers(map.layers.data(), map.layers.size(), true);
++  // ValidateDisplay forces client composition. A real atomic commit validates
++  // the same plane state, so avoid a second TEST_ONLY ioctl on every frame.
++  int ret = composition->SetLayers(map.layers.data(), map.layers.size(),
++                                   !use_client_layer || map.layers.size() != 1);
+   if (ret) {
+diff --git a/userspace/drm-hwc-port/candidate/include/drmhwctwo.h b/userspace/drm-hwc-port/candidate/include/drmhwctwo.h
+--- a/userspace/drm-hwc-port/candidate/include/drmhwctwo.h
++++ b/userspace/drm-hwc-port/candidate/include/drmhwctwo.h
+@@ -195,4 +195,5 @@
+     DrmDevice *drm_;
+-    DrmDisplayCompositor compositor_;
++    // The importer must outlive all active and retired client targets.
+     std::shared_ptr<Importer> importer_;
++    DrmDisplayCompositor compositor_;
+     std::unique_ptr<Planner> planner_;

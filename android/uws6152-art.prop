@@ -1,0 +1,7 @@
+# UWS6152 4 GiB: ART otherwise falls back to a 16 MiB heap on this GSI.
+dalvik.vm.heapstartsize=8m
+dalvik.vm.heapgrowthlimit=192m
+dalvik.vm.heapsize=512m
+dalvik.vm.heaptargetutilization=0.75
+dalvik.vm.heapminfree=512k
+dalvik.vm.heapmaxfree=8m
