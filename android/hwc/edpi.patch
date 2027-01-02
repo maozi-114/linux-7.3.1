@@ -1,0 +1,46 @@
+diff --git a/userspace/drm-hwc-port/candidate/compositor/drmdisplaycompositor.cpp b/userspace/drm-hwc-port/candidate/compositor/drmdisplaycompositor.cpp
+--- a/userspace/drm-hwc-port/candidate/compositor/drmdisplaycompositor.cpp
++++ b/userspace/drm-hwc-port/candidate/compositor/drmdisplaycompositor.cpp
+@@ -495,6 +495,14 @@
+     uint32_t flags = DRM_MODE_ATOMIC_ALLOW_MODESET;
+     if (test_only)
+       flags |= DRM_MODE_ATOMIC_TEST_ONLY;
++    else if (!mode_.needs_modeset && !writeback_conn && !writeback_buffer)
++      flags |= DRM_MODE_ATOMIC_NONBLOCK;
+-
+     ret = drmModeAtomicCommit(drm->fd(), pset, flags, drm);
++    // A busy CRTC has not accepted this request. Retry synchronously, never
++    // discard a client target or disable the display on transient contention.
++    if ((flags & DRM_MODE_ATOMIC_NONBLOCK) &&
++        (ret == -EBUSY || (ret == -1 && errno == EBUSY))) {
++      flags &= ~DRM_MODE_ATOMIC_NONBLOCK;
++      ret = drmModeAtomicCommit(drm->fd(), pset, flags, drm);
++    }
+     if (ret) {
+@@ -606,3 +614,14 @@
+     }
++    // Keep the imported framebuffer until its own EDPI DONE. Only wait for
++    // the previous transfer, so SF can render while this one is in flight.
++    if (active_composition_) {
++      UniqueFd previous(active_composition_->take_out_fence());
++      if (previous.get() >= 0 && sync_wait(previous.get(), 1000) < 0) {
++        const int error = errno;
++        active_composition_->set_out_fence(previous.Release());
++        ALOGE("Previous EDPI fence wait failed: %d", error);
++        return -error;
++      }
++    }
+     ret = CommitFrame(composition.get(), false);
+   }
+@@ -617,3 +636,10 @@
+-  if (present_fence)
++  if (present_fence) {
+     *present_fence = composition->take_out_fence();
++    // SF owns the original fd. Keep a separate reference for the next frame.
++    int copy = dup(*present_fence);
++    if (copy >= 0)
++      composition->set_out_fence(copy);
++    else if (sync_wait(*present_fence, -1) < 0)
++      ALOGE("EDPI fence wait after dup failure: %d", errno);
++  }
+   ++dump_frames_composited_;

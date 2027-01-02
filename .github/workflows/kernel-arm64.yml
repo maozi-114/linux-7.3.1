@@ -3,13 +3,14 @@ on:
   workflow_dispatch:
     inputs:
       target:
-        description: Build the kernel or standalone Android 12 primary audio HAL
+        description: Build the kernel, Android 12 primary audio HAL or DRM composer
         required: false
         type: choice
         default: kernel
         options:
           - kernel
           - audio
+          - hwc
       source_ref:
         description: Existing candidate commit to build using this branch cache scope
         required: false
@@ -21,7 +22,44 @@ concurrency:
   group: gpu-fixed-objects-${{ github.ref }}
   cancel-in-progress: false
 jobs:
+  hwc:
+    if: ${{ inputs.target == 'hwc' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: android/hwc
+      - uses: actions/checkout@v4
+        with:
+          ref: f97be12edcb23a96f95a13cb8ad0cf934cb9557d
+          path: hwc-base
+          sparse-checkout: userspace/drm-hwc-port
+      - uses: actions/cache@v4
+        with:
+          path: /tmp/android-ndk-r23c
+          key: drm-hwc-ndk-r23c
+      - name: Build the client-target DRM composer
+        env:
+          ANDROID_NDK_HOME: /tmp/android-ndk-r23c
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libdrm-dev
+          if [ ! -d "$ANDROID_NDK_HOME" ]; then
+            curl --fail --retry 3 -L https://dl.google.com/android/repository/android-ndk-r23c-linux.zip -o /tmp/ndk.zip
+            unzip -q /tmp/ndk.zip -d /tmp
+          fi
+          git -C hwc-base apply "$GITHUB_WORKSPACE/android/hwc/edpi.patch"
+          cd hwc-base/userspace/drm-hwc-port
+          python3 abi160/build_finalize.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hwc-${{ github.sha }}-${{ github.run_attempt }}
+          path: |
+            hwc-base/userspace/drm-hwc-port/out/hwcomposer.drm_img.so
+            hwc-base/userspace/drm-hwc-port/out/elf.txt
+          if-no-files-found: error
   objects:
+    if: ${{ inputs.target != 'hwc' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
