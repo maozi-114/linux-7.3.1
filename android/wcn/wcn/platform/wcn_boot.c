@@ -19,6 +19,8 @@
 #include <linux/of_device.h>
 #include <linux/of_gpio.h>
 #include <linux/of_platform.h>
+#include <linux/blkdev.h>
+#include <linux/major.h>
 #include <linux/platform_device.h>
 #include <linux/regmap.h>
 #include <linux/regulator/consumer.h>
@@ -359,6 +361,18 @@ static struct imageinfo *marlin_judge_images(char *buffer)
 	return  NULL;
 }
 
+/* Firmware work runs in a kworker without Android's /dev/block mounts.
+ * UWS6152 mmcblk0p18 = gnssmodem, mmcblk0p19 = wcnmodem. */
+static struct file *marlin_open_image(const char *path, unsigned int part)
+{
+	struct file *image = filp_open(path, O_RDONLY, 0);
+
+	if (PTR_ERR_OR_ZERO(image) == -ENOENT)
+		image = bdev_file_open_by_dev(MKDEV(MMC_BLOCK_MAJOR, part),
+					      BLK_OPEN_READ, NULL, NULL);
+	return image;
+}
+
 static char *btwf_load_firmware_data(loff_t off, unsigned long int imag_size)
 {
 	int read_len, size, i, opn_num_max = 30;
@@ -369,13 +383,13 @@ static char *btwf_load_firmware_data(loff_t off, unsigned long int imag_size)
 
 	pr_debug("%s entry\n", __func__);
 
-	file = filp_open(BTWF_FIRMWARE_PATH, O_RDONLY, 0);
+	file = marlin_open_image(BTWF_FIRMWARE_PATH, 19);
 	for (i = 1; i <= opn_num_max; i++) {
 		if (IS_ERR(file)) {
 			pr_info("try open file %s,count_num:%d,%s\n",
 				BTWF_FIRMWARE_PATH, i, __func__);
 			ssleep(1);
-			file = filp_open(BTWF_FIRMWARE_PATH, O_RDONLY, 0);
+			file = marlin_open_image(BTWF_FIRMWARE_PATH, 19);
 		} else {
 			break;
 		}
@@ -413,7 +427,7 @@ static char *btwf_load_firmware_data(loff_t off, unsigned long int imag_size)
 	fput(file);
 	pr_info("%s finish read_Len:%d\n", __func__, read_len);
 	if (read_len <= 0) {
-		vfree(buffer);
+		vfree(data);
 		return NULL;
 	}
 
@@ -678,7 +692,7 @@ static char *gnss_load_firmware_data(unsigned long int imag_size)
 		gnss_ops->set_file_path(&GNSS_FIRMWARE_PATH[0]);
 	else
 		pr_err("%s gnss_ops set_file_path error\n", __func__);
-	file = filp_open(GNSS_FIRMWARE_PATH, O_RDONLY, 0);
+	file = marlin_open_image(GNSS_FIRMWARE_PATH, 18);
 	for (i = 1; i <= opn_num_max; i++) {
 		if (IS_ERR(file)) {
 			pr_info("try open file %s,count_num:%d,errno=%ld,%s\n",
@@ -689,7 +703,7 @@ static char *gnss_load_firmware_data(unsigned long int imag_size)
 			if (PTR_ERR(file) == -EACCES)
 				pr_err("Permission denied\n");
 			ssleep(1);
-			file = filp_open(GNSS_FIRMWARE_PATH, O_RDONLY, 0);
+			file = marlin_open_image(GNSS_FIRMWARE_PATH, 18);
 		} else {
 			break;
 		}
@@ -719,8 +733,10 @@ static char *gnss_load_firmware_data(unsigned long int imag_size)
 	} while ((read_len > 0) && (size > 0));
 	fput(file);
 	pr_info("%s finish read_Len:%d\n", __func__, read_len);
-	if (read_len <= 0)
+	if (read_len <= 0) {
+		vfree(data);
 		return NULL;
+	}
 
 	return data;
 }
