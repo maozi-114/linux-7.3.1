@@ -39,8 +39,12 @@
   status = "okay";
   clock-names = "sdio_clk", "sdio_clk_source", "sdio_ahb_enable";
   clocks = <&ph_1c 0x14>, <&emmc_ph_2a 0>, <&ph_1b 0x19>;
-  max-frequency = <25000000>;
-  bus-width = <1>;
+  max-frequency = <52000000>;
+  bus-width = <8>;
+  cap-mmc-highspeed;
+  mmc-ddr-1_8v;
+  sprd,mmchs-dly = <0x7f 0x40 0x40 0x40>;
+  sprd,ddr52-dly = <0x30 0x27 0x19 0x19>;
   non-removable;
   no-sdio;
   no-sd;
@@ -52,7 +56,7 @@
   /* Shipping vmmc=<0x2b> is SC2730 LDO_VDDEMMCCORE.
    * Omitted deliberately until actual ADI/regulator integration is reviewed.
    * Shipping node has no pinctrl or resets property; retain pad/gates state.
-   * No cap-mmc-hw-reset, HS/DDR capabilities or CQE; ADMA32 is host-enforced.
+   * No cap-mmc-hw-reset or CQE; ADMA32 is host-enforced.
    */
  };
 };

@@ -2,7 +2,7 @@
 /* R11P1 first enumeration diagnostic. Derived from sdhci-sprd.c
  * Copyright (C) 2018 Spreadtrum, Inc.
  * Original author: Chunyan Zhang <chunyan.zhang@unisoc.com>
- * ADMA32 legacy transfer; DT selects diagnostic RO or normal MMC RW.
+ * ADMA32 transfer; DT selects diagnostic RO or normal MMC RW.
  * No tuning or supply/pin reprogramming.
  */
 #include <linux/delay.h>
@@ -32,6 +32,7 @@
 struct r11p1_host {
 	struct clk *mux, *source, *enable;
 	unsigned long base_rate;
+	u32 hs_delay, ddr_delay;
 	/* Metadata only: never log FIFO words or user block contents. */
 	u32 ext_csd_words, ext_csd_irqs, ext_csd_ready;
 	unsigned int ext_csd_logs;
@@ -158,7 +159,7 @@ static void r11p1_clock(struct sdhci_host *host, unsigned int clock)
 		host->mmc->actual_clock = 0;
 		return;
 	}
-	clock = min(clock, 25000000U);
+	clock = min(clock, host->mmc->f_max);
 	/* Same low-speed sampling inversion used by shipping R11P1. */
 	invert = sdhci_readl(host, 0x208);
 	if (clock <= 400000)
@@ -210,15 +211,42 @@ static void r11p1_bus_width(struct sdhci_host *host, int width)
 }
 static void r11p1_signaling(struct sdhci_host *host, unsigned int timing)
 {
+	struct r11p1_host *p = TO_SPRD_HOST(host);
 	u16 ctrl = sdhci_readw(host, SDHCI_HOST_CONTROL2);
+	u32 delay = 0;
+
 	ctrl &= ~SDHCI_CTRL_UHS_MASK;
+	if (timing == MMC_TIMING_MMC_HS) {
+		ctrl |= SDHCI_CTRL_UHS_SDR25;
+		delay = p->hs_delay;
+	} else if (timing == MMC_TIMING_MMC_DDR52) {
+		ctrl |= SDHCI_CTRL_UHS_DDR50;
+		delay = p->ddr_delay;
+	}
 	sdhci_writew(host, ctrl, SDHCI_HOST_CONTROL2);
+	if (p->normal_rw) {
+		sdhci_writel(host, delay, 0x204);
+		if (host->timing != timing)
+			dev_info(mmc_dev(host->mmc), "R11P1 timing=%u clock=%u delay=%08x\n",
+				 timing, host->mmc->actual_clock, delay);
+	}
 }
+
+static u32 r11p1_delay(struct device *dev, const char *prop)
+{
+	u32 d[4];
+
+	if (of_property_read_u32_array(dev->of_node, prop, d, 4))
+		return 0;
+	return d[0] | (d[1] << 8) | (d[2] << 16) | (d[3] << 24);
+}
+
 static int r11p1_voltage(struct mmc_host *mmc, struct mmc_ios *ios)
 {
-	/* Legacy protocol may report 3.3 V here while physical I/O is fixed 1.8 V.
-  * Never claim voltage switching support or touch SC2730/pad registers.
-  */
+	/* Fixed 1.8 V VCCQ; the legacy enumeration starts at nominal 3.3 V. */
+	if (ios->signal_voltage == MMC_SIGNAL_VOLTAGE_180 &&
+	    (mmc->caps & MMC_CAP_1_8V_DDR))
+		return 0;
 	return ios->signal_voltage == MMC_SIGNAL_VOLTAGE_330 ? 0 : -EOPNOTSUPP;
 }
 static bool r11p1_command_allowed(struct mmc_command *cmd)
@@ -446,13 +474,16 @@ static int r11p1_probe(struct platform_device *pdev)
 	if (ret)
 		goto disable_mux;
 	/* Constrain DT as well as capability registers, before core setup. */
-	host->mmc->caps = MMC_CAP_NONREMOVABLE;
 	if (normal_rw) {
 		host->quirks &= ~SDHCI_QUIRK_FORCE_1_BIT_DATA;
-		host->mmc->caps |= MMC_CAP_8_BIT_DATA | MMC_CAP_4_BIT_DATA;
+		p->hs_delay = r11p1_delay(dev, "sprd,mmchs-dly");
+		p->ddr_delay = r11p1_delay(dev, "sprd,ddr52-dly");
+	} else {
+		host->mmc->caps = MMC_CAP_NONREMOVABLE;
+		host->mmc->f_max = 25000000;
 	}
 	host->mmc->caps2 = MMC_CAP2_NO_SD | MMC_CAP2_NO_SDIO | MMC_CAP2_BOOTPART_NOACC;
-	host->mmc->f_max = min_t(unsigned long, 25000000, p->base_rate / 2);
+	host->mmc->f_max = min_t(unsigned long, host->mmc->f_max, p->base_rate / 2);
 	host->mmc->ocr_avail = MMC_VDD_29_30 | MMC_VDD_30_31;
 	host->mmc_host_ops.request = r11p1_request;
 	host->mmc_host_ops.request_atomic = NULL;
@@ -476,7 +507,7 @@ static int r11p1_probe(struct platform_device *pdev)
 	host->caps1 = 0;
 	dev_warn(dev, "experimental R11P1 ADMA2-32 %s: mux=%lu source=%lu max=%u; "
 	"SC2730 vddemmccore and pinmux retained; no power recovery\n",
-	normal_rw ? "legacy RW" : "diagnostic RO",
+	normal_rw ? "MMC RW" : "diagnostic RO",
 	p->base_rate, clk_get_rate(p->source), host->mmc->f_max);
 	dev_info(dev, "version=%04x caps=%08x ctrl2=%04x reset=%02x busy=%08x power=%02x present=%08x\n",
 	sdhci_readw(host, SDHCI_HOST_VERSION), host->caps,
