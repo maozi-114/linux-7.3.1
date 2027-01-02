@@ -91,12 +91,12 @@ static void audcp_populate(struct work_struct *work)
 		cp->populated = true;
 }
 
-int sharkl5_vbc_command(struct device *dev, u16 cmd, u32 stream,
+int sharkl5_vbc_command(struct device *dev, u16 cmd, u32 id, u32 stream,
 			 const void *payload, size_t len)
 {
 	struct audcp *cp = dev_get_drvdata(dev);
 	struct audcp_ring __iomem *ring = cp->ring;
-	struct audcp_msg msg = { .command = cmd, .param = { 0, stream, 1, 0 } };
+	struct audcp_msg msg = { .command = cmd, .param = { id, stream, 1, 0 } };
 	u32 wr;
 	int ret;
 

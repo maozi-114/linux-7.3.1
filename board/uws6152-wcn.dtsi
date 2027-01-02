@@ -20,6 +20,23 @@
 	};
 };
 &{/} {
+	sprd-marlin3 {
+		compatible = "sprd,marlin3";
+		m2-wakeup-ap-gpios = <&display_gpio 32 1>;
+		m2-to-ap-irq-gpios = <&display_gpio 160 1>;
+		xtal-26m-clk-type = "TCXO";
+		sdhci-name = <&wcn_sdio>;
+		sprd,btwf-file-name = "/dev/block/by-name/wcnmodem";
+		adma-tx;
+		adma-rx;
+	};
+	sprd-mtty {
+		compatible = "sprd,mtty";
+		sprd,name = "ttyBT";
+	};
+	sprd-wlan {
+		compatible = "sprd,sc2355-wifi";
+	};
 	wcn_32k: ext-32k {
 		compatible = "fixed-clock";
 		#clock-cells = <0>;

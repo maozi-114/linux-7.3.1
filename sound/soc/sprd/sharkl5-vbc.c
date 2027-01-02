@@ -62,6 +62,7 @@ static const struct sc2730_step playback_path[] = {
 };
 
 static const struct sc2730_step speaker_pa[] = {
+	{ 0x1094, 0xf, 0xc }, /* Music/Handsfree SPKL gain 3 */
 	{ 0x10ac, BIT(5) | BIT(0), BIT(5) | BIT(0) }, /* class AB, de-pop */
 	{ 0x10b4, 7 << 9, 5 << 9, 1000 },
 	{ 0x10ac, BIT(6), 0, 60000, 2000 },
@@ -179,6 +180,26 @@ static void audio_update(struct shark_audio *a, u32 reg, u32 mask, u32 val)
 	writel((readl(a->base + reg) & ~mask) | (val & mask), a->base + reg);
 }
 
+/* VBC v4 controls use the control type in parameter 0 and stream -1.
+ * Startup reload is disabled for these controls on the shipping DSP.
+ */
+static int ap01_playback_controls(struct device *dev)
+{
+	struct vbc_dg_para gain = {
+		.dg_id = VBC_DG_DAC0, .dg_left = 0x18, .dg_right = 0x18,
+	};
+	struct vbc_mute_dg_para unmute = { .mdg_id = VBC_MDG_DAC0_DSP };
+	int ret;
+
+	ret = sharkl5_vbc_command(dev, 9, 3, U32_MAX, &gain, sizeof(gain));
+	if (!ret)
+		ret = sharkl5_vbc_command(dev, 9, 1, U32_MAX, &unmute, sizeof(unmute));
+	if (ret)
+		return ret;
+	unmute.mdg_id = VBC_MDG_AP01;
+	return sharkl5_vbc_command(dev, 9, 1, U32_MAX, &unmute, sizeof(unmute));
+}
+
 static int ap01_command(struct device *dev, int stream, bool start)
 {
 	struct sprd_vbc_stream_startup_shutdown args = {};
@@ -187,7 +208,7 @@ static int ap01_command(struct device *dev, int stream, bool start)
 
 	args.stream_info.stream = stream;
 	if (!start)
-		return sharkl5_vbc_command(dev, 5, stream, &args, sizeof(args));
+		return sharkl5_vbc_command(dev, 5, 0, stream, &args, sizeof(args));
 	for (i = 0; i < ARRAY_SIZE(p->mux_tx); i++) {
 		p->mux_tx[i].id = i;
 		p->mux_tx[i].val = i < 2 ? VBC_IIS_PORT_IIS0 : VBC_IIS_PORT_IIS2;
@@ -211,7 +232,7 @@ static int ap01_command(struct device *dev, int stream, bool start)
 	p->iis_master_para.vbc_startup_reload = 1;
 	p->ivs_smtpa.iv_adc_id = 1;
 	p->voice_record_type = 1;
-	return sharkl5_vbc_command(dev, 4, stream, &args, sizeof(args));
+	return sharkl5_vbc_command(dev, 4, 0, stream, &args, sizeof(args));
 }
 
 static int shark_startup(struct snd_pcm_substream *s, struct snd_soc_dai *dai)
@@ -230,6 +251,13 @@ static int shark_startup(struct snd_pcm_substream *s, struct snd_soc_dai *dai)
 		ret = ap01_command(dai->dev->parent, s->stream, true);
 		if (ret)
 			return ret;
+		if (!s->stream) {
+			ret = ap01_playback_controls(dai->dev->parent);
+			if (ret) {
+				ap01_command(dai->dev->parent, s->stream, false);
+				return ret;
+			}
+		}
 		snd_soc_dai_set_dma_data(dai, s, &a->dma[s->stream]);
 	}
 	ret = clk_bulk_prepare_enable(a->nclks, a->clks);
@@ -355,7 +383,7 @@ static int shark_trigger(struct snd_pcm_substream *s, int cmd, struct snd_soc_da
 		}
 		audio_update(a, 0x2c, fifo, fifo);
 		audio_update(a, 0x50, dma, dma);
-		ret = sharkl5_vbc_command(dai->dev->parent, 7, s->stream, NULL, 0);
+		ret = sharkl5_vbc_command(dai->dev->parent, 7, 0, s->stream, NULL, 0);
 		if (!ret)
 			return 0;
 		fallthrough;
