@@ -1,0 +1,4 @@
+on early-fs
+    insmod /vendor/lib/modules/sprd_sipc73.ko
+    insmod /vendor/lib/modules/sprd_cproc73.ko
+    insmod /vendor/lib/modules/sprd_spipe73.ko
