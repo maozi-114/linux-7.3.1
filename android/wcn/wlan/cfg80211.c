@@ -3452,6 +3452,9 @@ static void sprdwl_reg_notify(struct wiphy *wiphy,
 		for (channel = 0; channel < sband->n_channels; channel++) {
 			chan = &sband->channels[channel];
 
+			if (chan->flags & IEEE80211_CHAN_DISABLED)
+				continue;
+
 			reg_rule =
 			    freq_reg_info(wiphy, MHZ_TO_KHZ(chan->center_freq));
 			if (IS_ERR(reg_rule))
@@ -3469,7 +3472,7 @@ static void sprdwl_reg_notify(struct wiphy *wiphy,
 	}
 
 	rd_size = sizeof(struct sprdwl_ieee80211_regdomain) +
-	    n_rules * sizeof(struct ieee80211_reg_rule);
+	    n_rules * sizeof(struct sprdwl_fw_reg_rule);
 
 	rd = kzalloc(rd_size, GFP_KERNEL);
 	if (!rd) {
@@ -3507,8 +3510,10 @@ static void sprdwl_reg_notify(struct wiphy *wiphy,
 			    i < n_rules) {
 				last_start_freq = freq_range->start_freq_khz;
 
-				memcpy(&rd->reg_rules[i], reg_rule,
-				       sizeof(struct ieee80211_reg_rule));
+				rd->reg_rules[i].freq_range = reg_rule->freq_range;
+				rd->reg_rules[i].power_rule = reg_rule->power_rule;
+				rd->reg_rules[i].flags = reg_rule->flags;
+				rd->reg_rules[i].dfs_cac_ms = reg_rule->dfs_cac_ms;
 				i++;
 
 				wl_info(

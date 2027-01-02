@@ -641,14 +641,22 @@ static ssize_t cproc_proc_write(struct file *filp,
 			return ret;
 		return count;
 	} else if ((flag & BE_CTRL_ON) != 0) {
+		int ret;
+
 		pr_debug("%s: start!\n", __func__);
-		cproc->initdata->start(cproc);
+		ret = cproc->initdata->start(cproc);
+		if (ret)
+			return ret;
 		cproc->wdtcnt = CPROC_WDT_FLASE;
 		cproc->status = CP_NORMAL_STATUS;
 		return count;
 	} else if ((flag & BE_CTRL_OFF) != 0) {
+		int ret;
+
 		pr_debug("%s: stop!\n", __func__);
-		cproc->initdata->stop(cproc);
+		ret = cproc->initdata->stop(cproc);
+		if (ret)
+			return ret;
 		cproc->status = CP_STOP_STATUS;
 		return count;
 	} else if ((flag & BE_LD) != 0) {
@@ -1041,8 +1049,12 @@ static int sprd_cproc_native_arm_start(void *arg)
 
 	if (strstr(pdata->devname, "cp") ||
 		strstr(pdata->devname, "nrphy") ||
-		strstr(pdata->devname, "v3phy"))
-		cproc_proc_copy_iram(cproc);
+		strstr(pdata->devname, "v3phy")) {
+		int ret = cproc_proc_copy_iram(cproc);
+
+		if (ret)
+			return ret;
+	}
 
 	/* clear force shutdown */
 	pr_debug("%s: force shutdown reg =0x%x, mask =0x%x\n",
@@ -1083,28 +1095,6 @@ static int sprd_cproc_native_arm_start(void *arg)
 			~ctrl->ctrl_mask[CPROC_CTRL_DEEP_SLEEP]);
 	}
 
-	/* clear sys reset */
-	pr_debug("%s: sys reset reg =0x%x, mask =0x%x\n",
-		 __func__,
-		 ctrl->ctrl_reg[CPROC_CTRL_SYS_RESET],
-		 ctrl->ctrl_mask[CPROC_CTRL_SYS_RESET]);
-	if (ctrl->ctrl_reg[CPROC_CTRL_SYS_RESET] != INVALID_REG) {
-		msleep(50);
-		sprd_cproc_regmap_update_bit(
-			ctrl,
-			CPROC_CTRL_SYS_RESET,
-			ctrl->ctrl_mask[CPROC_CTRL_SYS_RESET],
-			~ctrl->ctrl_mask[CPROC_CTRL_SYS_RESET]);
-
-		while (1) {
-			sprd_cproc_regmap_read(ctrl,
-					       CPROC_CTRL_SYS_RESET,
-					       &state);
-			if (!(state & ctrl->ctrl_mask[CPROC_CTRL_SYS_RESET]))
-				break;
-		}
-	}
-
 	/* clear core reset */
 	pr_debug("%s: core reset reg =0x%x, mask =0x%x\n",
 		 __func__,
@@ -1123,6 +1113,28 @@ static int sprd_cproc_native_arm_start(void *arg)
 					       CPROC_CTRL_CORE_RESET,
 					       &state);
 			if (!(state & ctrl->ctrl_mask[CPROC_CTRL_CORE_RESET]))
+				break;
+		}
+	}
+
+	/* clear sys reset */
+	pr_debug("%s: sys reset reg =0x%x, mask =0x%x\n",
+		 __func__,
+		 ctrl->ctrl_reg[CPROC_CTRL_SYS_RESET],
+		 ctrl->ctrl_mask[CPROC_CTRL_SYS_RESET]);
+	if (ctrl->ctrl_reg[CPROC_CTRL_SYS_RESET] != INVALID_REG) {
+		msleep(50);
+		sprd_cproc_regmap_update_bit(
+			ctrl,
+			CPROC_CTRL_SYS_RESET,
+			ctrl->ctrl_mask[CPROC_CTRL_SYS_RESET],
+			~ctrl->ctrl_mask[CPROC_CTRL_SYS_RESET]);
+
+		while (1) {
+			sprd_cproc_regmap_read(ctrl,
+					       CPROC_CTRL_SYS_RESET,
+					       &state);
+			if (!(state & ctrl->ctrl_mask[CPROC_CTRL_SYS_RESET]))
 				break;
 		}
 	}
