@@ -112,7 +112,10 @@ static int co5300_get_modes(struct drm_panel *panel,
 			   struct drm_connector *connector)
 {
 	static const struct drm_display_mode mode = {
-		.clock = 12800,
+		/* Command-mode refresh follows the panel's external TE, not
+		 * the DSI byte clock. Measured period is about 16.715 ms.
+		 */
+		.clock = 12374,
 		.hdisplay = 412, .hsync_start = 412,
 		.hsync_end = 412, .htotal = 412,
 		.vdisplay = 502, .vsync_start = 502,

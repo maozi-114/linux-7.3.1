@@ -1083,28 +1083,6 @@ static int sprd_cproc_native_arm_start(void *arg)
 			~ctrl->ctrl_mask[CPROC_CTRL_DEEP_SLEEP]);
 	}
 
-	/* clear core reset */
-	pr_debug("%s: core reset reg =0x%x, mask =0x%x\n",
-		 __func__,
-		 ctrl->ctrl_reg[CPROC_CTRL_CORE_RESET],
-		 ctrl->ctrl_mask[CPROC_CTRL_CORE_RESET]);
-	if (ctrl->ctrl_reg[CPROC_CTRL_CORE_RESET] != INVALID_REG) {
-		msleep(50);
-		sprd_cproc_regmap_update_bit(
-			ctrl,
-			CPROC_CTRL_CORE_RESET,
-			ctrl->ctrl_mask[CPROC_CTRL_CORE_RESET],
-			~ctrl->ctrl_mask[CPROC_CTRL_CORE_RESET]);
-
-		while (1) {
-			sprd_cproc_regmap_read(ctrl,
-					       CPROC_CTRL_CORE_RESET,
-					       &state);
-			if (!(state & ctrl->ctrl_mask[CPROC_CTRL_CORE_RESET]))
-				break;
-		}
-	}
-
 	/* clear sys reset */
 	pr_debug("%s: sys reset reg =0x%x, mask =0x%x\n",
 		 __func__,
@@ -1123,6 +1101,28 @@ static int sprd_cproc_native_arm_start(void *arg)
 					       CPROC_CTRL_SYS_RESET,
 					       &state);
 			if (!(state & ctrl->ctrl_mask[CPROC_CTRL_SYS_RESET]))
+				break;
+		}
+	}
+
+	/* clear core reset */
+	pr_debug("%s: core reset reg =0x%x, mask =0x%x\n",
+		 __func__,
+		 ctrl->ctrl_reg[CPROC_CTRL_CORE_RESET],
+		 ctrl->ctrl_mask[CPROC_CTRL_CORE_RESET]);
+	if (ctrl->ctrl_reg[CPROC_CTRL_CORE_RESET] != INVALID_REG) {
+		msleep(50);
+		sprd_cproc_regmap_update_bit(
+			ctrl,
+			CPROC_CTRL_CORE_RESET,
+			ctrl->ctrl_mask[CPROC_CTRL_CORE_RESET],
+			~ctrl->ctrl_mask[CPROC_CTRL_CORE_RESET]);
+
+		while (1) {
+			sprd_cproc_regmap_read(ctrl,
+					       CPROC_CTRL_CORE_RESET,
+					       &state);
+			if (!(state & ctrl->ctrl_mask[CPROC_CTRL_CORE_RESET]))
 				break;
 		}
 	}
